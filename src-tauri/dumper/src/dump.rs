@@ -12,6 +12,8 @@ use std::time::Instant;
 
 const HEADERS: &str = include_str!("../site/_headers");
 const LANDING: &str = include_str!("../site/index.html");
+/// The landing page's language rule, shared with the app.
+const LANG_JS: &str = include_str!("../../../src/lang.js");
 /// Cloudflare Pages: files per deployment.
 const MAX_FILES: usize = 20_000;
 
@@ -120,7 +122,7 @@ pub fn dump(jp_root: &Path, out: &Path, date: &str, repo: Option<&str>) -> Resul
         packs.packs.insert(h.clone(), Pack { bundle: bundle.clone(), size: data.len() as u64, clips });
         pack_data.push((h, data));
     }
-    let files = m.clips.len() + pack_data.len() + 6;
+    let files = m.clips.len() + pack_data.len() + 7;
     if files > MAX_FILES {
         anyhow::bail!("{files} files: Cloudflare Pages allows at most {MAX_FILES} files per deployment");
     }
@@ -152,6 +154,7 @@ pub fn dump(jp_root: &Path, out: &Path, date: &str, repo: Option<&str>) -> Resul
             .replace("{{MB}}", &format!("{:.0}", bytes as f64 / 1_048_576.0))
             .replace("{{ID}}", &latest.manifest_sha1);
         fs::write(site.join("index.html"), html)?;
+        fs::write(site.join("lang.js"), LANG_JS)?;
     }
     eprintln!(
         "{} blobs, {} paths, {} clips ({:.1} MB), {} bundles, {} packs in {:.0}s -> {}\nvoice version {}",

@@ -1,4 +1,4 @@
-# Tests and clippy on every push to main and every pull request (release.yml only runs on tags).
+# Tests (Rust and the front end's language rule) and clippy on every push to main and every pull request (release.yml only runs on tags).
 # The end-to-end test in src-tauri/tests/install.rs needs a copied game install, so it shows as
 # ignored here; run it locally as its header says.
 name: ci
@@ -20,6 +20,11 @@ jobs:
         working-directory: src-tauri
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: node --test scripts/lang.test.cjs
+        working-directory: .
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
