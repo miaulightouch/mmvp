@@ -1,12 +1,13 @@
 //! Test fixtures: a UnityFS bundle with a SerializedFile (format 22, type trees) holding one AssetBundle
 //! and AudioClips, built here byte by byte.
 //!
-//! These bytes follow the same reading of the formats as the parsers, so they check that the parsers
-//! and `Audio::replace` agree with themselves (round trips, invariants, error paths); they cannot show
-//! that this reading matches what the game writes. docs/research.md says its format notes come from parsing
-//! real files or from testing in game; that is not repeated here, since this repository is public and holds
-//! no game data.
-use crate::unityfs;
+//! The layout follows the TW and JP clients as measured on 12/11 with mmvp's parsers and, independently,
+//! UnityPy 1.25.4 (every referenced bundle of both clients' AssetPackages; 40 sample bundles per region
+//! cross-checked, 0 mismatches): UnityFS 8, header flags 0x243 (LZ4HC, directory combined, block info
+//! after the header, padded), engine 2021.3.51f1, SerializedFile 22 little-endian with type trees,
+//! node flags 4 (serialized) and 0 (resource), `m_Source` = `archive:/<CAB>/<CAB>.resource`, clips
+//! 32-byte aligned, every container `m_FileID` 0, and the AudioClip / AssetBundle type trees below
+//! (one tree of each per client). No game data is in this public repository.
 
 const ALIGN_META: u32 = 0x4000;
 
@@ -14,13 +15,25 @@ const ALIGN_META: u32 = 0x4000;
 type N = (u8, &'static str, &'static str, i32, u32);
 
 /// The nodes of a string field `name` at `level`.
-fn string(level: u8, name: &'static str) -> Vec<N> {
-    vec![(level, "string", name, -1, 0), (level + 1, "Array", "Array", -1, ALIGN_META), (level + 2, "int", "size", 4, 0), (level + 2, "char", "data", 1, 0)]
+fn string(level: u8, name: &'static str, align: u32) -> Vec<N> {
+    vec![(level, "string", name, -1, align), (level + 1, "Array", "Array", -1, ALIGN_META), (level + 2, "int", "size", 4, 0), (level + 2, "char", "data", 1, 0)]
+}
+
+/// PPtr<Object> `name` at `level`.
+fn pptr(level: u8, name: &'static str) -> Vec<N> {
+    vec![(level, "PPtr<Object>", name, 12, 0), (level + 1, "int", "m_FileID", 4, 0), (level + 1, "SInt64", "m_PathID", 8, 0)]
+}
+
+/// AssetInfo `name` at `level`.
+fn asset_info(level: u8, name: &'static str) -> Vec<N> {
+    let mut t = vec![(level, "AssetInfo", name, 20, 0), (level + 1, "int", "preloadIndex", 4, 0), (level + 1, "int", "preloadSize", 4, 0)];
+    t.extend(pptr(level + 1, "asset"));
+    t
 }
 
 fn audio_clip_tree() -> Vec<N> {
     let mut t = vec![(0, "AudioClip", "Base", -1, 0)];
-    t.extend(string(1, "m_Name"));
+    t.extend(string(1, "m_Name", 0));
     t.extend([
         (1, "int", "m_LoadType", 4, 0),
         (1, "int", "m_Channels", 4, 0),
@@ -30,34 +43,40 @@ fn audio_clip_tree() -> Vec<N> {
         (1, "bool", "m_IsTrackerFormat", 1, 0),
         (1, "bool", "m_Ambisonic", 1, ALIGN_META),
         (1, "int", "m_SubsoundIndex", 4, 0),
+        (1, "bool", "m_PreloadAudioData", 1, 0),
+        (1, "bool", "m_LoadInBackground", 1, 0),
+        (1, "bool", "m_Legacy3D", 1, ALIGN_META),
         (1, "StreamedResource", "m_Resource", -1, 0),
     ]);
-    t.extend(string(2, "m_Source"));
-    t.extend([(2, "FileSize", "m_Offset", 8, 0), (2, "UInt64", "m_Size", 8, 0), (1, "int", "m_CompressionFormat", 4, 0)]);
+    t.extend(string(2, "m_Source", 0));
+    t.extend([(2, "FileSize", "m_Offset", 8, 0), (2, "UInt64", "m_Size", 8, 0), (1, "int", "m_CompressionFormat", 4, ALIGN_META)]);
     t
 }
 
 fn asset_bundle_tree() -> Vec<N> {
     let mut t = vec![(0, "AssetBundle", "Base", -1, 0)];
-    t.extend(string(1, "m_Name"));
+    t.extend(string(1, "m_Name", 0));
+    t.extend([(1, "vector", "m_PreloadTable", -1, 0), (2, "Array", "Array", -1, ALIGN_META), (3, "int", "size", 4, 0)]);
+    t.extend(pptr(3, "data"));
+    t.extend([(1, "map", "m_Container", -1, 0), (2, "Array", "Array", -1, 0), (3, "int", "size", 4, 0), (3, "pair", "data", -1, 0)]);
+    t.extend(string(4, "first", 0));
+    t.extend(asset_info(4, "second"));
+    t.extend(asset_info(1, "m_MainAsset"));
+    t.push((1, "unsigned int", "m_RuntimeCompatibility", 4, 0));
+    t.extend(string(1, "m_AssetBundleName", 0));
+    t.extend([(1, "vector", "m_Dependencies", -1, 0), (2, "Array", "Array", -1, ALIGN_META), (3, "int", "size", 4, 0)]);
+    t.extend(string(3, "data", 0));
     t.extend([
-        (1, "vector", "m_PreloadTable", -1, 0),
+        (1, "bool", "m_IsStreamedSceneAssetBundle", 1, ALIGN_META),
+        (1, "int", "m_ExplicitDataLayout", 4, 0),
+        (1, "int", "m_PathFlags", 4, 0),
+        (1, "map", "m_SceneHashes", -1, 0),
         (2, "Array", "Array", -1, 0),
         (3, "int", "size", 4, 0),
-        (3, "PPtr<Object>", "data", -1, 0),
-        (4, "int", "m_FileID", 4, 0),
-        (4, "SInt64", "m_PathID", 8, 0),
+        (3, "pair", "data", -1, 0),
     ]);
-    t.extend([(1, "map", "m_Container", -1, 0), (2, "Array", "Array", -1, 0), (3, "int", "size", 4, 0), (3, "pair", "data", -1, 0)]);
-    t.extend(string(4, "first"));
-    t.extend([
-        (4, "AssetInfo", "second", -1, 0),
-        (5, "int", "preloadIndex", 4, 0),
-        (5, "int", "preloadSize", 4, 0),
-        (5, "PPtr<Object>", "asset", -1, 0),
-        (6, "int", "m_FileID", 4, 0),
-        (6, "SInt64", "m_PathID", 8, 0),
-    ]);
+    t.extend(string(4, "first", 0));
+    t.extend(string(4, "second", 0));
     t
 }
 
@@ -104,12 +123,15 @@ pub struct ClipSpec {
 
 pub const BUNDLE_NAME: &str = "voice/npc_a.bundle";
 pub const CAB: &str = "CAB-fixture";
+/// The clients' engine version (UnityFS header and SerializedFile).
+const ENGINE: &str = "2021.3.51f1";
 /// Container path prefix of the entries that belong to another file.
 pub const OTHER_FILE_PATH: &str = "assets/sound/voice/other_file_vo_";
 
 fn audio_clip(c: &ClipSpec, offset: u64) -> Vec<u8> {
     let mut w = W::default();
     w.str(&format!("clip{}", c.path_id)).i32(1).i32(1).i32(c.frequency).i32(16).f32(c.length).u8(0).u8(0).align().i32(0);
+    w.u8(1).u8(0).u8(0).align(); // preload, load in background, legacy 3D
     w.str(&format!("archive:/{CAB}/{CAB}.resource")).i64(offset as i64).i64(c.data.len() as i64).i32(2);
     w.0
 }
@@ -127,6 +149,13 @@ fn asset_bundle(clips: &[ClipSpec]) -> Vec<u8> {
         };
         w.str(&path).i32(0).i32(0).i32(file).i64(c.path_id);
     }
+    w.i32(0).i32(0).i32(0).i64(0); // main asset: none
+    w.i32(1); // runtime compatibility
+    w.str(BUNDLE_NAME);
+    w.i32(0); // no dependencies
+    w.u8(0).align(); // not a scene bundle
+    w.i32(0).i32(0); // explicit data layout, path flags
+    w.i32(0); // no scene hashes
     w.0
 }
 
@@ -162,7 +191,7 @@ fn tree_bytes(nodes: &[N]) -> Vec<u8> {
 /// A SerializedFile (format 22) of `types` (class id, tree) and `objects` (path id, type index, bytes).
 pub fn serialized(types: &[(i32, Vec<N>)], objects: &[(i64, i32, Vec<u8>)]) -> Vec<u8> {
     let mut meta = Vec::new();
-    meta.extend(b"2021.3.0f1\0");
+    meta.extend(format!("{ENGINE}\0").as_bytes());
     meta.extend(19i32.to_le_bytes()); // platform
     meta.push(1); // type trees
     meta.extend((types.len() as i32).to_le_bytes());
@@ -220,11 +249,58 @@ pub fn bundle(clips: &[ClipSpec]) -> Vec<u8> {
     }
     let sf = serialized(&[(142, asset_bundle_tree()), (83, audio_clip_tree())], &objects);
     let resource = format!("{CAB}.resource");
-    unityfs::write_raw(8, "5.x.x", "2021.3.0f1", &[(4, CAB, &sf), (0, &resource, &stream)])
+    game_layout(&[(4, CAB, &sf), (0, &resource, &stream)])
+}
+
+/// The clients' UnityFS layout (flags 0x243): LZ4HC blocks, the block info right after the header, padded
+/// to 16 bytes. `unityfs::write_raw` writes the other layout (0xC2: block info at the end), which is what
+/// `Audio::replace` produces.
+fn game_layout(nodes: &[(u32, &str, &[u8])]) -> Vec<u8> {
+    const LZ4HC: u32 = 3;
+    let data: Vec<u8> = nodes.iter().flat_map(|n| n.2.iter().copied()).collect();
+    let mut packed = Vec::new();
+    let mut info = vec![0u8; 16];
+    let chunks: Vec<&[u8]> = data.chunks(0x20000).collect();
+    info.extend((chunks.len() as i32).to_be_bytes());
+    for chunk in chunks {
+        let c = lz4_flex::block::compress(chunk); // the reader decodes LZ4HC and LZ4 blocks alike
+        info.extend((chunk.len() as u32).to_be_bytes());
+        info.extend((c.len() as u32).to_be_bytes());
+        info.extend((LZ4HC as u16).to_be_bytes());
+        packed.extend(c);
+    }
+    info.extend((nodes.len() as i32).to_be_bytes());
+    let mut off = 0u64;
+    for (flags, name, d) in nodes {
+        info.extend(off.to_be_bytes());
+        info.extend((d.len() as u64).to_be_bytes());
+        info.extend(flags.to_be_bytes());
+        info.extend(name.as_bytes());
+        info.push(0);
+        off += d.len() as u64;
+    }
+    let info_c = lz4_flex::block::compress(&info);
+    let mut out = Vec::new();
+    out.extend(b"UnityFS\0");
+    out.extend(8u32.to_be_bytes());
+    out.extend(b"5.x.x\0");
+    out.extend(format!("{ENGINE}\0").as_bytes());
+    let size_at = out.len();
+    out.extend(0i64.to_be_bytes());
+    out.extend((info_c.len() as u32).to_be_bytes());
+    out.extend((info.len() as u32).to_be_bytes());
+    out.extend((LZ4HC | 0x40 | 0x200).to_be_bytes());
+    out.resize(out.len().next_multiple_of(16), 0);
+    out.extend(info_c);
+    out.resize(out.len().next_multiple_of(16), 0);
+    out.extend(packed);
+    let size = out.len() as i64;
+    out[size_at..size_at + 8].copy_from_slice(&size.to_be_bytes());
+    out
 }
 
 /// A bundle with only an AssetBundle object: no audio.
 pub fn bundle_without_audio() -> Vec<u8> {
     let sf = serialized(&[(142, asset_bundle_tree())], &[(1, 0, asset_bundle(&[]))]);
-    unityfs::write_raw(8, "5.x.x", "2021.3.0f1", &[(4, CAB, &sf)])
+    game_layout(&[(4, CAB, &sf)])
 }

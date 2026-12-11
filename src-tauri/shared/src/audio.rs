@@ -330,10 +330,27 @@ mod tests {
         assert!(SerializedFile::parse(&sf[..sf.len() - 1]).is_err()); // last object past the end
     }
 
+    /// Where the UnityFS header flags are in the fixture bundles.
+    const FLAGS_AT: usize = b"UnityFS\0".len() + 4 + b"5.x.x\0".len() + b"2021.3.51f1\0".len() + 8 + 4 + 4;
+
+    fn header_flags(raw: &[u8]) -> u32 {
+        u32::from_be_bytes(raw[FLAGS_AT..FLAGS_AT + 4].try_into().unwrap())
+    }
+
+    #[test]
+    fn both_layouts_are_read() {
+        let raw = testkit::bundle(&clips());
+        assert_eq!(header_flags(&raw), 0x243); // the clients' layout: block info after the header
+        let jp = HashMap::new();
+        let (out, _) = Audio::parse(&raw).unwrap().unwrap().replace(&jp).unwrap();
+        assert_eq!(header_flags(&out), 0xC2); // ours: block info at the end
+        assert_eq!(Audio::parse(&out).unwrap().unwrap().hashes().unwrap(), Audio::parse(&raw).unwrap().unwrap().hashes().unwrap());
+    }
+
     #[test]
     fn an_encrypted_bundle_is_refused() {
         let mut raw = testkit::bundle(&clips());
-        let flags_at = b"UnityFS\0".len() + 4 + b"5.x.x\0".len() + b"2021.3.0f1\0".len() + 8 + 4 + 4;
+        let flags_at = FLAGS_AT;
         let flags = u32::from_be_bytes(raw[flags_at..flags_at + 4].try_into().unwrap());
         raw[flags_at..flags_at + 4].copy_from_slice(&(flags | 0x400).to_be_bytes());
         assert!(Audio::parse(&raw).err().expect("refused").to_string().contains("encrypted"));
