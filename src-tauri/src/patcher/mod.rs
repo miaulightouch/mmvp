@@ -5,3 +5,4 @@ pub mod voices;
 
 pub use install::{Applied, Install, State, Status, Step, Voice};
 pub use voices::{Source, Voices};
+pub use crate::i18n::Lang;

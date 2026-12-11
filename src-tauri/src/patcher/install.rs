@@ -11,6 +11,7 @@
 //!  * `9876.blob` / `9877.blob` in a package directory are ours, any other blob is a game file;
 //!  * `<pkg>/index.mmvp.json` records the voice version the index was patched with.
 use super::voices::Voices;
+use crate::i18n::Lang;
 use anyhow::{anyhow, bail, Context, Result};
 use mmvp_shared::index::{self, Key, BLOBS};
 use mmvp_shared::{audio, blob, blob_no, sha1_hex, FAMILIES};
@@ -101,6 +102,8 @@ type Redirects = [[HashMap<Key, Key>; 2]; 2];
 
 pub struct Install {
     pub root: PathBuf,
+    /// the language of its messages
+    lang: Lang,
 }
 
 fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
@@ -168,25 +171,25 @@ fn rebuild_bundle(p: &Pkg, it: &Item, voices: &Voices) -> Result<Vec<u8>> {
     let raw = read_slot(&blob_path(&p.dir, it.blob), it.slot)?;
     let mut jp = HashMap::new();
     for (path, h) in &it.jp {
-        let fields = voices.fields(h).ok_or_else(|| anyhow!(tr!("the manifest has no entry for {h}", "manifest 缺少 {h}")))?;
+        let fields = voices.fields(h).ok_or_else(|| anyhow!(tr!(voices.lang, "the manifest has no entry for {h}", "manifest 缺少 {h}")))?;
         jp.insert(path.clone(), audio::Replacement { fields, data: voices.clip(h)? });
     }
-    let audio = audio::Audio::parse(&raw)?.ok_or_else(|| anyhow!(tr!("no voices in it (game files changed after the scan?)", "沒有語音（遊戲檔案在掃描後被改動？）")))?;
+    let audio = audio::Audio::parse(&raw)?.ok_or_else(|| anyhow!(tr!(voices.lang, "no voices in it (game files changed after the scan?)", "沒有語音（遊戲檔案在掃描後被改動？）")))?;
     let (bundle, n) = audio.replace(&jp)?;
     if n < it.jp.len() {
-        bail!(tr!("only {n} of {} clips were replaced", "只換了 {n}/{} 段語音", it.jp.len()));
+        bail!(tr!(voices.lang, "only {n} of {} clips were replaced", "只換了 {n}/{} 段語音", it.jp.len()));
     }
     Ok(bundle)
 }
 
 impl Install {
     /// `root` is the folder that holds AssetPackages (…\MabinogiMobile_TW\appdata).
-    pub fn open(root: &Path) -> Result<Install> {
+    pub fn open(root: &Path, lang: Lang) -> Result<Install> {
         let ap = root.join("AssetPackages");
         if !ap.join("index").exists() && !ap.join("index.bak").exists() {
-            bail!(tr!("{} is not a Mabinogi Mobile game folder (AssetPackages\\index not found)", "{} 不是瑪奇 Mobile 的遊戲目錄（找不到 AssetPackages\\index）", root.display()));
+            bail!(tr!(lang, "{} is not a Mabinogi Mobile game folder (AssetPackages\\index not found)", "{} 不是瑪奇 Mobile 的遊戲目錄（找不到 AssetPackages\\index）", root.display()));
         }
-        Ok(Install { root: root.to_path_buf() })
+        Ok(Install { root: root.to_path_buf(), lang })
     }
 
     /// True if this install's game is running: Windows refuses write access to a running exe.
@@ -210,12 +213,12 @@ impl Install {
     fn pkgs(&self) -> Result<Vec<Pkg>> {
         let mut out = Vec::new();
         for (family, member, name, dir) in self.dirs() {
-            let live = fs::read(dir.join("index")).with_context(|| tr!("{name}/index is missing (is the launcher updating?)", "{name}/index 不存在（launcher 正在更新？）"))?;
+            let live = fs::read(dir.join("index")).with_context(|| tr!(self.lang, "{name}/index is missing (is the launcher updating?)", "{name}/index 不存在（launcher 正在更新？）"))?;
             let patched = index::is_patched(&live).with_context(|| format!("{name}/index"))?;
             let orig = if patched {
-                let bak = fs::read(dir.join("index.bak")).with_context(|| tr!("{name}/index.bak is missing; repair the game with the launcher", "{name}/index.bak 不存在，請用 launcher 修復遊戲"))?;
+                let bak = fs::read(dir.join("index.bak")).with_context(|| tr!(self.lang, "{name}/index.bak is missing; repair the game with the launcher", "{name}/index.bak 不存在，請用 launcher 修復遊戲"))?;
                 if index::is_patched(&bak)? {
-                    bail!(tr!("{name}/index.bak is not an original index; repair the game with the launcher", "{name}/index.bak 不是原始檔，請用 launcher 修復遊戲"));
+                    bail!(tr!(self.lang, "{name}/index.bak is not an original index; repair the game with the launcher", "{name}/index.bak 不是原始檔，請用 launcher 修復遊戲"));
                 }
                 bak
             } else {
@@ -277,7 +280,7 @@ impl Install {
                 // The index names it, so the blob must have it: the index and the blob do not belong together
                 // (the launcher is writing one of them).
                 let Some(raw) = table.get(s as usize).and_then(|&(a, z)| data.get(a as usize..z as usize)) else {
-                    bail!(tr!("{}: the index names slot {s}, which the blob does not have (is the launcher updating?)", "{}：index 指向的 slot {s} 不在 blob 裡（launcher 正在更新？）", path.display()));
+                    bail!(tr!(self.lang, "{}: the index names slot {s}, which the blob does not have (is the launcher updating?)", "{}：index 指向的 slot {s} 不在 blob 裡（launcher 正在更新？）", path.display()));
                 };
                 let Some(mut a) = audio::Audio::parse(raw).with_context(|| format!("{}#{s}", path.display()))? else { continue };
                 let tw = a.hashes()?;
@@ -352,7 +355,7 @@ impl Install {
 
     pub fn apply(&self, voices: &Voices, progress: Progress) -> Result<Applied> {
         if self.game_running() {
-            bail!(tr!("Close the game first", "請先關閉遊戲"));
+            bail!(tr!(self.lang, "Close the game first", "請先關閉遊戲"));
         }
         let pkgs = self.pkgs()?;
         let items = self.plan(&pkgs, voices, progress)?;
@@ -369,7 +372,7 @@ impl Install {
 
     pub fn restore(&self) -> Result<()> {
         if self.game_running() {
-            bail!(tr!("Close the game first", "請先關閉遊戲"));
+            bail!(tr!(self.lang, "Close the game first", "請先關閉遊戲"));
         }
         for p in self.pkgs()? {
             if p.patched {
@@ -411,7 +414,7 @@ mod tests {
         fs::write(site.join(MANIFEST), raw).unwrap();
         fs::write(site.join(LATEST), serde_json::to_vec(&latest).unwrap()).unwrap();
         fs::write(site.join(PACKS), serde_json::to_vec(&Packs { manifest_sha1: sha1, packs: Default::default() }).unwrap()).unwrap();
-        Voices::open(super::super::Source::new(&site.display().to_string()), &root.join("cache")).unwrap()
+        Voices::open(super::super::Source::new(&site.display().to_string()), &root.join("cache"), Lang::default()).unwrap()
     }
 
     /// An index whose main table names (blob, slot) and nothing else.
@@ -467,7 +470,7 @@ mod tests {
         let ap = root.join("AssetPackages");
         fs::create_dir_all(&ap).unwrap();
         fs::write(ap.join("index.bak"), b"").unwrap();
-        let install = Install::open(&root).unwrap();
+        let install = Install::open(&root, Lang::default()).unwrap();
         assert!(matches!(install.status().unwrap().state, State::Missing));
         fs::create_dir(ap.join("index")).unwrap(); // exists but cannot be read as a file
         assert!(install.status().is_err());
@@ -480,7 +483,7 @@ mod tests {
         fs::create_dir_all(&ap).unwrap();
         fs::write(ap.join("index"), index_naming(1, 0)).unwrap();
         fs::write(ap.join(MARKER), b"not json").unwrap();
-        let install = Install::open(&root).unwrap();
+        let install = Install::open(&root, Lang::default()).unwrap();
         assert!(install.status().is_err());
         fs::remove_file(ap.join(MARKER)).unwrap();
         assert!(matches!(install.status().unwrap().state, State::Original));
@@ -498,7 +501,7 @@ mod tests {
         let orig = index_naming(1, 5); // the blob has slots 0 and 1 only
         fs::write(ap.join("index"), &orig).unwrap();
         let pkg = Pkg { name: "AssetPackages", family: 0, member: 0, dir: ap, live: orig.clone(), orig, patched: false };
-        let install = Install::open(&root).unwrap();
+        let install = Install::open(&root, Lang::default()).unwrap();
         let e = install.plan(&[pkg], &no_voices(&root), &|_, _, _| {}).err().expect("slot 5 is not in the blob");
         assert!(format!("{e:#}").contains("slot 5"), "{e:#}");
     }
