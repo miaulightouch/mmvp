@@ -21,10 +21,7 @@ pub fn table(r: &mut impl Read) -> Result<Vec<(u64, u64)>> {
     r.read_exact(&mut raw)?;
     let (ends, rest) = raw.as_chunks::<4>();
     if !rest.is_empty() {
-        bail!(
-            "blob header of {} bytes is not a whole number of slot ends",
-            hdr_end
-        );
+        bail!("blob header of {} bytes is malformed", hdr_end);
     }
     let mut prev = hdr_end;
     Ok(ends

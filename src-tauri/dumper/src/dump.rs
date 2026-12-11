@@ -262,4 +262,32 @@ mod tests {
         fs::write(&site, b"not a directory").unwrap();
         assert!(clear(&site).is_err());
     }
+
+    /// No index (the launcher updating it, here before it recreated the package): nothing is dumped.
+    #[test]
+    fn a_client_without_an_index_is_not_dumped() {
+        let d = dir("no-index");
+        let jp = d.join("jp");
+        fs::create_dir_all(&jp).unwrap();
+        let out = d.join("out");
+        let e = dump(&jp, &out, "2026-01-01", None).unwrap_err();
+        assert!(format!("{e:#}").contains("index missing"), "{e:#}");
+        assert!(!out.try_exists().unwrap(), "nothing written");
+    }
+
+    /// A package directory the client does not have is skipped, not an error.
+    #[test]
+    fn a_missing_package_directory_is_skipped() {
+        let d = dir("one-package");
+        let jp = d.join("jp");
+        fs::create_dir_all(jp.join("AssetPackages")).unwrap();
+        let mut idx = Vec::new();
+        idx.extend(index::INDEX_MAGIC.to_le_bytes());
+        for n in [0u32, 0, 0] {
+            idx.extend(n.to_le_bytes());
+        }
+        fs::write(jp.join("AssetPackages").join("index"), idx).unwrap();
+        let site = dump(&jp, &d.join("out"), "2026-01-01", None).unwrap();
+        assert!(site.join(LATEST).try_exists().unwrap());
+    }
 }
