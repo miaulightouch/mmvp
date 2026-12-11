@@ -1,10 +1,10 @@
-//! `.blob` container: u32 magic, u32 header end, u32[] cumulative end offset of each slot, bundles.
+//! `.blob` container: a header, then the bundles it holds, one per slot.
 use anyhow::{bail, Context, Result};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 
-const MAGIC: u32 = 0xE5A9_C3BA;
+pub const MAGIC: u32 = 0xE5A9_C3BA;
 
 /// (start, end) of every slot; `r` is at the start of a blob (a file, or its bytes).
 pub fn table(r: &mut impl Read) -> Result<Vec<(u64, u64)>> {

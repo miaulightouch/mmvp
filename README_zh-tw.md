@@ -22,8 +22,8 @@ mmvp 會自動找到 Nexon Launcher 安裝的台版。其他地區的版本只�
 
 ## 運作方式
 
-遊戲資源是一組 `NNNN.blob`（內含 Unity asset bundle）加上 `index`（資產與相依 bundle 的位置表）。
-mmvp 找出含有語音的 bundle，換上日版語音後重新打包成 `9876.blob`（重新套用時與 `9877.blob` 輪替），再把 `index` 中所有指向這些 bundle 的位置改到新檔。
+遊戲資源是存在 `NNNN.blob` 裡的 Unity asset bundle，`index` 告訴遊戲每個 bundle 在哪裡。
+mmvp 找出含有語音的 bundle，換上日版語音後寫進新的 `9876.blob`（重新套用時與 `9877.blob` 輪替），再更新 `index`，讓遊戲改從新檔載入。
 原始 `index` 備份為 `index.bak`。
 
 ## 手動還原

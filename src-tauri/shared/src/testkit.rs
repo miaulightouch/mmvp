@@ -151,12 +151,12 @@ pub struct ClipSpec {
     pub data: Vec<u8>,
 }
 
-pub const BUNDLE_NAME: &str = "voice/npc_a.bundle";
+pub const BUNDLE_NAME: &str = "x/a.bundle";
 pub const CAB: &str = "CAB-fixture";
 /// The clients' engine version (UnityFS header and SerializedFile).
 const ENGINE: &str = "2021.3.51f1";
 /// Container path prefix of the entries that belong to another file.
-pub const OTHER_FILE_PATH: &str = "assets/sound/voice/other_file_vo_";
+pub const OTHER_FILE_PATH: &str = "assets/x/voice/other_file_vo_";
 
 fn audio_clip(c: &ClipSpec, offset: u64) -> Vec<u8> {
     let mut w = W::default();

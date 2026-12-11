@@ -23,8 +23,8 @@ Only the Taiwanese client has been verified in game. Whether other clients work 
 
 ## How it works
 
-Game resources are a set of `NNNN.blob` files (each holding Unity asset bundles) plus an `index` (the location table of assets and of the bundles they depend on).
-mmvp finds the bundles that contain voices, puts the Japanese voices in, repacks them into `9876.blob` (alternating with `9877.blob` on re-apply), and points every `index` location of those bundles to the new file.
+Game resources are Unity asset bundles stored in `NNNN.blob` files, with an `index` that tells the game where each one is.
+mmvp finds the bundles that contain voices, puts the Japanese voices in, writes them into a new `9876.blob` (alternating with `9877.blob` on re-apply), and updates `index` to load them from there.
 The original `index` is kept as `index.bak`.
 
 ## Restoring by hand
