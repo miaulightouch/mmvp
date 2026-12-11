@@ -1,19 +1,18 @@
-//! End-to-end check against a real (copied!) TW install; skipped unless both are set:
+//! End-to-end check against a real (copied!) TW install. It needs game files that cannot be in the
+//! repository, so it is ignored (reported as such, never as passed) and fails when run without:
 //!   MMVP_TEST_ROOT    a copy of …\MabinogiMobile_TW\appdata (it gets patched and restored)
 //!   MMVP_TEST_SOURCE  voice site URL or a local mmvp-dumper output directory
-//! cargo test -p mmvp --release -- --nocapture
+//! cargo test -p mmvp --release --test install -- --ignored --nocapture
 use mmvp_lib::patcher::{Install, Source, State, Voices};
 use std::path::PathBuf;
 
 #[test]
+#[ignore = "needs a copied TW install: set MMVP_TEST_ROOT and MMVP_TEST_SOURCE, run with --ignored"]
 fn apply_reapply_restore() {
-    let (Ok(root), Ok(src)) = (std::env::var("MMVP_TEST_ROOT"), std::env::var("MMVP_TEST_SOURCE")) else {
-        eprintln!("skipped: MMVP_TEST_ROOT / MMVP_TEST_SOURCE not set");
-        return;
-    };
-    let root = PathBuf::from(root);
+    let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set (see the top of this file)"));
+    let (root, src) = (PathBuf::from(var("MMVP_TEST_ROOT")), var("MMVP_TEST_SOURCE"));
     let install = Install::open(&root).unwrap();
-    let cache = std::env::temp_dir().join("mmvp-test-cache");
+    let cache = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mmvp-test-cache");
     let voices = Voices::open(Source::new(&src), &cache).unwrap();
     let index = |pkg: &str| std::fs::read(root.join(pkg).join("index")).unwrap();
     let originals = [index("AssetPackages"), index("AssetPackages\\Starter")];

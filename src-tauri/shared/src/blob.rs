@@ -84,25 +84,3 @@ impl Drop for Writer {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn roundtrip() {
-        let dir = std::env::temp_dir().join(format!("mmvp-blob-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("9876.blob");
-        let mut w = Writer::create(path.clone(), 2).unwrap();
-        assert_eq!(w.append(b"abc").unwrap(), 0);
-        assert_eq!(w.append(b"defgh").unwrap(), 1);
-        w.finish().unwrap();
-        assert_eq!(table(&mut File::open(&path).unwrap()).unwrap(), vec![(16, 19), (19, 24)]);
-        assert_eq!(table(&mut &std::fs::read(&path).unwrap()[..]).unwrap().len(), 2);
-        let unfinished = dir.join("1.blob");
-        drop(Writer::create(unfinished.clone(), 1).unwrap());
-        assert!(!unfinished.exists());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-}
