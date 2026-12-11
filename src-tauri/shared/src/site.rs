@@ -22,7 +22,9 @@ pub const MAX_FILE_SIZE: u64 = 25 << 20;
 /// effect that happens to match is replaced.
 pub fn is_voice(path: &str) -> bool {
     let p = path.to_ascii_lowercase();
-    p.contains("/voice/") || p.match_indices("_vo").any(|(i, _)| matches!(p.as_bytes().get(i + 3), Some(b'_' | b'x' | b'0'..=b'9')))
+    p.contains("/voice/")
+        || p.match_indices("_vo")
+            .any(|(i, _)| matches!(p.as_bytes().get(i + 3), Some(b'_' | b'x' | b'0'..=b'9')))
 }
 
 /// Below this many bytes per second of `m_Length` a clip is a silent placeholder: JP ships 288-byte,
@@ -42,9 +44,15 @@ mod tests {
 
     #[test]
     fn voice_paths() {
-        assert!(is_voice("assets/patchableassets/sound/voice/npc/story/a.wav"));
-        assert!(is_voice("…/cutscene/main/g1/c1/voice/q_main_g1_c1_0220_20_awakenglas_greymaze_vo_01.wav"));
-        assert!(is_voice("…/naozone/sfx/q_opening_a1_40_portalbreakdown_naozwhite_vo1.wav"));
+        assert!(is_voice(
+            "assets/patchableassets/sound/voice/npc/story/a.wav"
+        ));
+        assert!(is_voice(
+            "…/cutscene/main/g1/c1/voice/q_main_g1_c1_0220_20_awakenglas_greymaze_vo_01.wav"
+        ));
+        assert!(is_voice(
+            "…/naozone/sfx/q_opening_a1_40_portalbreakdown_naozwhite_vo1.wav"
+        ));
         assert!(is_voice("…/monster/succubus/sfx_succubus_attack_vox.wav"));
         assert!(is_voice("…/monster/x/sfx_x_vox-01.wav"));
         assert!(!is_voice("…/sfx/sfx_volcano_loop.wav"));
@@ -121,6 +129,10 @@ pub struct Pack {
 impl Manifest {
     /// JP clip for a container path: the variant of the same bundle if JP has it, else the most common one.
     pub fn lookup(&self, bundle: &str, path: &str) -> Option<&str> {
-        self.bundles.get(bundle).and_then(|b| b.get(path)).or_else(|| self.default.get(path)).map(String::as_str)
+        self.bundles
+            .get(bundle)
+            .and_then(|b| b.get(path))
+            .or_else(|| self.default.get(path))
+            .map(String::as_str)
     }
 }

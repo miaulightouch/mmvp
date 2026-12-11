@@ -14,7 +14,10 @@ mod unityfs;
 
 /// Package directories of a client install, relative to its root, as [base package, Starter
 /// sub-package] per family; bit 15 of an index location selects the member.
-pub static FAMILIES: [[&str; 2]; 2] = [["AssetPackages", "AssetPackages/Starter"], ["ResourcesPackage", "ResourcesPackage/Starter"]];
+pub static FAMILIES: [[&str; 2]; 2] = [
+    ["AssetPackages", "AssetPackages/Starter"],
+    ["ResourcesPackage", "ResourcesPackage/Starter"],
+];
 
 pub fn sha1_hex(b: &[u8]) -> String {
     use sha1::{Digest, Sha1};

@@ -82,7 +82,12 @@ impl<'a> Bundle<'a> {
         let mut src = r.pos;
         for _ in 0..nb {
             let (u, c, f) = (b.u32()?, b.u32()?, b.u16()?);
-            blocks.push(Block { usize: u, csize: c, flags: f, src });
+            blocks.push(Block {
+                usize: u,
+                csize: c,
+                flags: f,
+                src,
+            });
             src += c as usize;
         }
         if src > raw.len() {
@@ -91,10 +96,24 @@ impl<'a> Bundle<'a> {
         let nn = b.i32()? as usize;
         let mut nodes = Vec::with_capacity(nn);
         for _ in 0..nn {
-            nodes.push(Node { offset: b.u64()?, size: b.u64()?, flags: b.u32()?, name: b.cstr()? });
+            nodes.push(Node {
+                offset: b.u64()?,
+                size: b.u64()?,
+                flags: b.u32()?,
+                name: b.cstr()?,
+            });
         }
         let total: usize = blocks.iter().map(|b| b.usize as usize).sum();
-        Ok(Bundle { raw, version, player_ver, engine_ver, blocks, nodes, data: Vec::with_capacity(total), next_block: 0 })
+        Ok(Bundle {
+            raw,
+            version,
+            player_ver,
+            engine_ver,
+            blocks,
+            nodes,
+            data: Vec::with_capacity(total),
+            next_block: 0,
+        })
     }
 
     /// Make sure the decompressed stream covers [0, end).
@@ -128,7 +147,12 @@ pub fn write(like: &Bundle, nodes: &[(u32, &str, &[u8])]) -> Vec<u8> {
     write_raw(like.version, &like.player_ver, &like.engine_ver, nodes)
 }
 
-fn write_raw(version: u32, player_ver: &str, engine_ver: &str, nodes: &[(u32, &str, &[u8])]) -> Vec<u8> {
+fn write_raw(
+    version: u32,
+    player_ver: &str,
+    engine_ver: &str,
+    nodes: &[(u32, &str, &[u8])],
+) -> Vec<u8> {
     let total: usize = nodes.iter().map(|n| n.2.len()).sum();
     let mut file_data = Vec::with_capacity(total);
     for n in nodes {
@@ -205,7 +229,13 @@ mod tests {
         assert!(empty.starts_with(&header));
         let like = Bundle::parse(&empty).unwrap();
         let big: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
-        let out = write(&like, &[(4, "CAB-x", b"serialized".as_slice()), (0, "CAB-x.resource", &big)]);
+        let out = write(
+            &like,
+            &[
+                (4, "CAB-x", b"serialized".as_slice()),
+                (0, "CAB-x.resource", &big),
+            ],
+        );
         let mut b = Bundle::parse(&out).unwrap();
         assert_eq!(b.nodes.len(), 2);
         assert_eq!(b.node_data(0).unwrap(), b"serialized");

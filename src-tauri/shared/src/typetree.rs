@@ -8,9 +8,20 @@ const ALIGN: u32 = 0x4000;
 
 #[derive(Clone, Debug)]
 pub enum Val {
-    Int { v: i64, off: usize, size: usize },
-    Bool { v: bool, off: usize },
-    Float { v: f64, off: usize, size: usize },
+    Int {
+        v: i64,
+        off: usize,
+        size: usize,
+    },
+    Bool {
+        v: bool,
+        off: usize,
+    },
+    Float {
+        v: f64,
+        off: usize,
+        size: usize,
+    },
     Str(String),
     /// byte arrays are skipped
     Bytes,
@@ -26,13 +37,25 @@ impl Val {
         }
     }
     pub fn str(&self) -> Option<&str> {
-        if let Val::Str(s) = self { Some(s) } else { None }
+        if let Val::Str(s) = self {
+            Some(s)
+        } else {
+            None
+        }
     }
     pub fn int(&self) -> Option<i64> {
-        if let Val::Int { v, .. } = self { Some(*v) } else { None }
+        if let Val::Int { v, .. } = self {
+            Some(*v)
+        } else {
+            None
+        }
     }
     pub fn arr(&self) -> Option<&[Val]> {
-        if let Val::Arr(a) = self { Some(a) } else { None }
+        if let Val::Arr(a) = self {
+            Some(a)
+        } else {
+            None
+        }
     }
     /// (offset, size) of a primitive
     pub fn loc(&self) -> Option<(usize, usize)> {
@@ -55,7 +78,13 @@ impl Val {
 
 fn children(tree: &[TNode], i: usize) -> Vec<usize> {
     let lvl = tree[i].level;
-    tree[i + 1..].iter().take_while(|n| n.level > lvl).enumerate().filter(|(_, n)| n.level == lvl + 1).map(|(k, _)| i + 1 + k).collect()
+    tree[i + 1..]
+        .iter()
+        .take_while(|n| n.level > lvl)
+        .enumerate()
+        .filter(|(_, n)| n.level == lvl + 1)
+        .map(|(k, _)| i + 1 + k)
+        .collect()
 }
 
 fn read_node(tree: &[TNode], i: usize, r: &mut Rd) -> Result<Val> {
@@ -65,15 +94,26 @@ fn read_node(tree: &[TNode], i: usize, r: &mut Rd) -> Result<Val> {
     let v = match n.ty.as_str() {
         "SInt8" => int(r.u8()? as i8 as i64, 1),
         "UInt8" | "char" => int(r.u8()? as i64, 1),
-        "bool" => Val::Bool { v: r.u8()? != 0, off },
+        "bool" => Val::Bool {
+            v: r.u8()? != 0,
+            off,
+        },
         "SInt16" | "short" => int(r.i16()? as i64, 2),
         "UInt16" | "unsigned short" => int(r.u16()? as i64, 2),
         "SInt32" | "int" | "Type*" => int(r.i32()? as i64, 4),
         "UInt32" | "unsigned int" => int(r.u32()? as i64, 4),
         "SInt64" | "long long" => int(r.i64()?, 8),
         "UInt64" | "unsigned long long" | "FileSize" => int(r.u64()? as i64, 8),
-        "float" => Val::Float { v: f32::from_bits(r.u32()?) as f64, off, size: 4 },
-        "double" => Val::Float { v: f64::from_bits(r.u64()?), off, size: 8 },
+        "float" => Val::Float {
+            v: f32::from_bits(r.u32()?) as f64,
+            off,
+            size: 4,
+        },
+        "double" => Val::Float {
+            v: f64::from_bits(r.u64()?),
+            off,
+            size: 8,
+        },
         _ => {
             let ch = children(tree, i);
             if n.ty == "string" {
@@ -83,19 +123,31 @@ fn read_node(tree: &[TNode], i: usize, r: &mut Rd) -> Result<Val> {
                     r.align(4);
                 }
                 Val::Str(s)
-            } else if ch.len() == 2 && tree[ch[0]].name == "size" && (n.ty == "Array" || n.ty == "TypelessData" || n.name == "Array") {
+            } else if ch.len() == 2
+                && tree[ch[0]].name == "size"
+                && (n.ty == "Array" || n.ty == "TypelessData" || n.name == "Array")
+            {
                 let count = usize::try_from(r.i32()?)?;
                 let e = &tree[ch[1]];
-                if e.byte_size == 1 && matches!(e.ty.as_str(), "UInt8" | "SInt8" | "char" | "bool") {
+                if e.byte_size == 1 && matches!(e.ty.as_str(), "UInt8" | "SInt8" | "char" | "bool")
+                {
                     r.take(count)?;
                     Val::Bytes
                 } else {
-                    Val::Arr((0..count).map(|_| read_node(tree, ch[1], r)).collect::<Result<_>>()?)
+                    Val::Arr(
+                        (0..count)
+                            .map(|_| read_node(tree, ch[1], r))
+                            .collect::<Result<_>>()?,
+                    )
                 }
             } else if ch.len() == 1 && tree[ch[0]].ty == "Array" {
                 read_node(tree, ch[0], r)? // vector / map: one Array child
             } else {
-                Val::Obj(ch.iter().map(|&c| Ok((tree[c].name.clone(), read_node(tree, c, r)?))).collect::<Result<_>>()?)
+                Val::Obj(
+                    ch.iter()
+                        .map(|&c| Ok((tree[c].name.clone(), read_node(tree, c, r)?)))
+                        .collect::<Result<_>>()?,
+                )
             }
         }
     };

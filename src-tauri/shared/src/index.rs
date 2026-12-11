@@ -64,13 +64,22 @@ fn locations(buf: &[u8]) -> Result<(Vec<usize>, Vec<usize>)> {
 }
 
 fn pair(buf: &[u8], o: usize) -> (u16, u16) {
-    (u16::from_le_bytes([buf[o], buf[o + 1]]), u16::from_le_bytes([buf[o + 2], buf[o + 3]]))
+    (
+        u16::from_le_bytes([buf[o], buf[o + 1]]),
+        u16::from_le_bytes([buf[o + 2], buf[o + 3]]),
+    )
 }
 
 /// (blob, slot) locations of the main entry table, flag masked off.
 pub fn slots(buf: &[u8]) -> Result<HashSet<Key>> {
     let (main, _) = locations(buf)?;
-    Ok(main.iter().map(|&o| { let (b, s) = pair(buf, o); (b & MASK, s) }).collect())
+    Ok(main
+        .iter()
+        .map(|&o| {
+            let (b, s) = pair(buf, o);
+            (b & MASK, s)
+        })
+        .collect())
 }
 
 /// True if the index was written by mmvp (some location points at one of `BLOBS`).
@@ -81,7 +90,12 @@ pub fn is_patched(buf: &[u8]) -> Result<bool> {
 /// Redirect blob numbers in use anywhere in a (patched) index.
 pub fn redirect_blobs(buf: &[u8]) -> Result<HashSet<u16>> {
     let (main, deps) = locations(buf)?;
-    Ok(main.iter().chain(&deps).map(|&o| pair(buf, o).0 & MASK).filter(|&b| is_ours(b)).collect())
+    Ok(main
+        .iter()
+        .chain(&deps)
+        .map(|&o| pair(buf, o).0 & MASK)
+        .filter(|&b| is_ours(b))
+        .collect())
 }
 
 /// Number of main entries pointing at our blobs.

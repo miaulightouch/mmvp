@@ -11,7 +11,11 @@ macro_rules! rd_num {
     ($name:ident, $t:ty, $n:expr) => {
         pub fn $name(&mut self) -> Result<$t> {
             let b: [u8; $n] = self.take($n)?.try_into().unwrap();
-            Ok(if self.be { <$t>::from_be_bytes(b) } else { <$t>::from_le_bytes(b) })
+            Ok(if self.be {
+                <$t>::from_be_bytes(b)
+            } else {
+                <$t>::from_le_bytes(b)
+            })
         }
     };
 }
@@ -39,7 +43,9 @@ impl<'a> Rd<'a> {
     }
     pub fn cstr(&mut self) -> Result<String> {
         let rest = &self.buf[self.pos..];
-        let Some(e) = rest.iter().position(|&c| c == 0) else { bail!("unterminated string") };
+        let Some(e) = rest.iter().position(|&c| c == 0) else {
+            bail!("unterminated string")
+        };
         let s = String::from_utf8_lossy(&rest[..e]).into_owned();
         self.pos += e + 1;
         Ok(s)

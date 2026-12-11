@@ -67,7 +67,13 @@ fn read_tree(r: &mut Rd) -> Result<Vec<TNode>> {
         let byte_size = q.i32()?;
         let _index = q.i32()?;
         let meta = q.u32()?;
-        out.push(TNode { ty: str_at(sbuf, ty_off), name: str_at(sbuf, name_off), level, byte_size, meta });
+        out.push(TNode {
+            ty: str_at(sbuf, ty_off),
+            name: str_at(sbuf, name_off),
+            level,
+            byte_size,
+            meta,
+        });
     }
     Ok(out)
 }
@@ -125,7 +131,12 @@ impl SerializedFile {
             if data_offset + start + size > buf.len() {
                 bail!("object data past end of file");
             }
-            objects.push(Obj { path_id, start: data_offset + start, size, type_idx });
+            objects.push(Obj {
+                path_id,
+                start: data_offset + start,
+                size,
+                type_idx,
+            });
         }
         Ok(SerializedFile { types, objects })
     }
