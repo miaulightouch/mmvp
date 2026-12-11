@@ -141,13 +141,13 @@ fn our_blobs(dir: &Path) -> Result<Vec<(u16, PathBuf)>> {
     Ok(out)
 }
 
-/// Deletes `path`; one already gone is fine, any other failure is an error.
 /// Whether `path` exists; one that cannot be checked (no permission, …) is an error, not "missing".
 pub(crate) fn exists(path: &Path) -> Result<bool> {
     path.try_exists()
         .with_context(|| path.display().to_string())
 }
 
+/// Deletes `path`; one already gone is fine, any other failure is an error.
 pub(crate) fn remove_if_exists(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -529,7 +529,9 @@ impl Install {
 mod tests {
     use super::*;
     use mmvp_shared::index::INDEX_MAGIC;
-    use mmvp_shared::site::{Latest, Manifest, Packs, LATEST, MANIFEST, PACKS, VERSION};
+    use mmvp_shared::site::{
+        Clip, Latest, Manifest, Pack, Packs, LATEST, MANIFEST, PACKS, VERSION,
+    };
 
     /// A fresh directory under this build's OUT_DIR, not the system temp dir.
     fn dir(name: &str) -> PathBuf {
@@ -543,11 +545,45 @@ mod tests {
 
     /// A voice site with no clips, read from a local directory.
     fn no_voices(root: &Path) -> Voices {
+        voices_with(root, &[])
+    }
+
+    /// A voice site of `clips`, all in one pack, read from a local directory.
+    fn voices_with(root: &Path, clips: &[&[u8]]) -> Voices {
         let site = root.join("site");
-        fs::create_dir_all(&site).unwrap();
+        fs::create_dir_all(site.join("packs")).unwrap();
+        let mut pack = Vec::new();
+        let mut in_pack = Vec::new();
+        for c in clips {
+            in_pack.push((sha1_hex(c), pack.len() as u64));
+            pack.extend_from_slice(c);
+        }
+        let mut packs = std::collections::BTreeMap::new();
+        if !clips.is_empty() {
+            fs::write(site.join("packs").join(sha1_hex(&pack)), &pack).unwrap();
+            packs.insert(
+                sha1_hex(&pack),
+                Pack {
+                    bundle: "x/a.bundle".into(),
+                    size: pack.len() as u64,
+                    clips: in_pack,
+                },
+            );
+        }
         let manifest = Manifest {
             version: VERSION,
-            clips: Default::default(),
+            clips: clips
+                .iter()
+                .map(|c| {
+                    (
+                        sha1_hex(c),
+                        Clip {
+                            size: c.len() as u64,
+                            fields: Default::default(),
+                        },
+                    )
+                })
+                .collect(),
             default: Default::default(),
             bundles: Default::default(),
         };
@@ -566,7 +602,7 @@ mod tests {
             site.join(PACKS),
             serde_json::to_vec(&Packs {
                 manifest_sha1: sha1,
-                packs: Default::default(),
+                packs: packs.into_iter().collect(),
             })
             .unwrap(),
         )
@@ -729,5 +765,23 @@ mod tests {
         fs::create_dir_all(root.join("AssetPackages")).unwrap();
         fs::write(root.join("AssetPackages").join("index.bak"), b"").unwrap();
         assert!(Install::open(&root, Lang::default()).is_ok());
+    }
+
+    /// Fetching downloads the clips not cached yet, and only those: a cached clip needs no pack.
+    #[test]
+    fn only_clips_not_cached_are_fetched() {
+        let root = dir("fetch");
+        let clip: &[u8] = b"voice";
+        let voices = voices_with(&root, &[clip]);
+        let need: HashSet<String> = [sha1_hex(clip)].into();
+        voices.fetch(&need, &|_, _| {}).unwrap();
+        assert_eq!(voices.clip(&sha1_hex(clip)).unwrap(), clip);
+        // Cached now: with the pack gone from the site, fetching again still succeeds.
+        let packs = root.join("site").join("packs");
+        fs::remove_dir_all(&packs).unwrap();
+        voices.fetch(&need, &|_, _| {}).unwrap();
+        // Not cached and no pack to fetch it from: an error, not a clip taken as there.
+        fs::remove_dir_all(root.join("cache").join("clips")).unwrap();
+        assert!(voices.fetch(&need, &|_, _| {}).is_err());
     }
 }

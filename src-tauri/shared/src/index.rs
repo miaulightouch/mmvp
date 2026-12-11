@@ -46,11 +46,11 @@ fn locations(buf: &[u8]) -> Result<(Vec<usize>, Vec<usize>)> {
             p += 4;
         }
         if p > buf.len() {
-            bail!("index dependency table truncated");
+            bail!("index truncated");
         }
     }
     if rd_u32(buf, p)? as usize != n {
-        bail!("unexpected index layout after the dependency table");
+        bail!("unexpected index layout");
     }
     Ok((main, deps))
 }
@@ -90,7 +90,7 @@ pub fn redirect_blobs(buf: &[u8]) -> Result<HashSet<u16>> {
         .collect())
 }
 
-/// Number of main entries pointing at our blobs.
+/// Number of asset entries pointing at our blobs.
 pub fn redirected_entries(buf: &[u8]) -> Result<usize> {
     let (main, _) = locations(buf)?;
     Ok(main.iter().filter(|&&o| is_ours(pair(buf, o).0)).count())
