@@ -25,8 +25,8 @@ fn rd_u32(buf: &[u8], p: usize) -> Result<u32> {
     }
 }
 
-/// Byte offsets of every (blob, slot) location in the index: main entries and dependency table.
-/// -> (main entry offsets, dependency table offsets)
+/// Byte offsets of every location in the index.
+/// -> (asset entry offsets, offsets of the locations the dependencies name)
 fn locations(buf: &[u8]) -> Result<(Vec<usize>, Vec<usize>)> {
     if rd_u32(buf, 0)? != INDEX_MAGIC {
         bail!("bad index magic");
@@ -49,7 +49,6 @@ fn locations(buf: &[u8]) -> Result<(Vec<usize>, Vec<usize>)> {
             bail!("index dependency table truncated");
         }
     }
-    // sanity: the next section starts with the entry count again
     if rd_u32(buf, p)? as usize != n {
         bail!("unexpected index layout after the dependency table");
     }
@@ -63,7 +62,7 @@ fn pair(buf: &[u8], o: usize) -> (u16, u16) {
     )
 }
 
-/// (blob, slot) locations of the main entry table, flag masked off.
+/// (blob, slot) locations the asset entries name, flag masked off.
 pub fn slots(buf: &[u8]) -> Result<HashSet<Key>> {
     let (main, _) = locations(buf)?;
     Ok(main
@@ -97,7 +96,7 @@ pub fn redirected_entries(buf: &[u8]) -> Result<usize> {
     Ok(main.iter().filter(|&&o| is_ours(pair(buf, o).0)).count())
 }
 
-/// Rewrite every location (main entries and dependency table) found in `red[flag]`, the redirects of
+/// Rewrite every location found in `red[flag]`, the redirects of
 /// the family's [base package, Starter sub-package]; the flag is kept.
 /// -> (new index bytes, locations changed)
 pub fn patch(buf: &[u8], red: &[HashMap<Key, Key>; 2]) -> Result<(Vec<u8>, usize)> {
@@ -123,7 +122,7 @@ pub fn patch(buf: &[u8], red: &[HashMap<Key, Key>; 2]) -> Result<(Vec<u8>, usize
 mod tests {
     use super::*;
 
-    /// main: [(1,0), (0x8000|2,5)]; deps: (1,0) -> [(0x8000|2,5), (3,1)]; then the trailing section.
+    /// A small index naming a few locations, some in the Starter sub-package.
     fn sample() -> Vec<u8> {
         let mut b = Vec::new();
         b.extend(INDEX_MAGIC.to_le_bytes());
@@ -139,7 +138,7 @@ mod tests {
             b.extend(x.to_le_bytes());
             b.extend(y.to_le_bytes());
         }
-        b.extend(2u32.to_le_bytes()); // trailing section starts with N
+        b.extend(2u32.to_le_bytes());
         b.extend([7u8; 8]);
         b
     }
@@ -153,9 +152,9 @@ mod tests {
         let (out, changed) = patch(&idx, &[base, starter]).unwrap();
         assert_eq!(changed, 4);
         assert_eq!(pair(&out, 8), (9876, 0));
-        assert_eq!(pair(&out, 12), (0x8000 | 9876, 3)); // package bit kept
-        assert_eq!(pair(&out, 20), (9876, 0)); // dependency key
-        assert_eq!(pair(&out, 28), (0x8000 | 9876, 3)); // dependency
+        assert_eq!(pair(&out, 12), (0x8000 | 9876, 3));
+        assert_eq!(pair(&out, 20), (9876, 0));
+        assert_eq!(pair(&out, 28), (0x8000 | 9876, 3));
         assert_eq!(pair(&out, 32), (3, 1)); // untouched
         assert_eq!(out.len(), idx.len());
         assert!(is_patched(&out).unwrap());

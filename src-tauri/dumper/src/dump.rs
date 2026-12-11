@@ -63,7 +63,11 @@ fn dump_blob(path: &Path, slots: &[u16]) -> Result<BlobVoices> {
 /// -> that directory.
 pub fn dump(jp_root: &Path, out: &Path, date: &str, repo: Option<&str>) -> Result<PathBuf> {
     // the JP launcher deletes index files while it updates: never dump a half-written install
-    if !jp_root.join("AssetPackages").join("index").exists() {
+    let index = jp_root.join("AssetPackages").join("index");
+    if !index
+        .try_exists()
+        .with_context(|| index.display().to_string())?
+    {
         anyhow::bail!(
             "{}\\AssetPackages\\index missing: is the JP launcher updating?",
             jp_root.display()
@@ -74,7 +78,10 @@ pub fn dump(jp_root: &Path, out: &Path, date: &str, repo: Option<&str>) -> Resul
     let mut blobs: Vec<(PathBuf, Vec<u16>)> = Vec::new();
     for pkg in FAMILIES.iter().flatten() {
         let dir = jp_root.join(pkg);
-        if !dir.exists() {
+        if !dir
+            .try_exists()
+            .with_context(|| dir.display().to_string())?
+        {
             continue;
         }
         let idx = fs::read(dir.join("index"))
@@ -176,12 +183,7 @@ pub fn dump(jp_root: &Path, out: &Path, date: &str, repo: Option<&str>) -> Resul
     }
 
     let site = out.join(date);
-    match fs::remove_dir_all(&site) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            return Err(e).with_context(|| site.display().to_string())
-        }
-        _ => {}
-    }
+    clear(&site)?;
     fs::create_dir_all(site.join("clips"))?;
     fs::create_dir_all(site.join("packs"))?;
     let bytes: u64 = payloads.iter().map(|p| p.1.len() as u64).sum();
@@ -220,4 +222,44 @@ pub fn dump(jp_root: &Path, out: &Path, date: &str, repo: Option<&str>) -> Resul
         blobs.len(), m.default.len(), m.clips.len(), bytes as f64 / 1_048_576.0, m.bundles.len(), packs.packs.len(), t0.elapsed().as_secs_f64(), site.display(), latest.manifest_sha1
     );
     Ok(site)
+}
+
+/// Delete `dir` and everything in it, so a re-dump of the same date starts empty. No such directory is fine; one
+/// that cannot be deleted is an error (a stale file would otherwise be deployed).
+fn clear(dir: &Path) -> Result<()> {
+    match fs::remove_dir_all(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| dir.display().to_string())
+        }
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fresh directory under this workspace's target directory, not the system temp dir.
+    fn dir(name: &str) -> PathBuf {
+        let d = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/dumper-tests")
+            .join(name);
+        clear(&d).unwrap();
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn clearing_deletes_the_site_and_forgives_only_a_missing_one() {
+        let d = dir("clear");
+        let site = d.join("2026-01-01");
+        fs::create_dir_all(site.join("packs")).unwrap();
+        fs::write(site.join("packs").join("stale"), b"x").unwrap();
+        clear(&site).unwrap();
+        assert!(!site.try_exists().unwrap());
+        clear(&site).unwrap(); // already gone
+                               // A path that is not a directory cannot be cleared: an error, not a site left as it was.
+        fs::write(&site, b"not a directory").unwrap();
+        assert!(clear(&site).is_err());
+    }
 }

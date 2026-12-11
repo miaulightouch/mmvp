@@ -142,6 +142,12 @@ fn our_blobs(dir: &Path) -> Result<Vec<(u16, PathBuf)>> {
 }
 
 /// Deletes `path`; one already gone is fine, any other failure is an error.
+/// Whether `path` exists; one that cannot be checked (no permission, …) is an error, not "missing".
+pub(crate) fn exists(path: &Path) -> Result<bool> {
+    path.try_exists()
+        .with_context(|| path.display().to_string())
+}
+
 pub(crate) fn remove_if_exists(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -219,7 +225,7 @@ impl Install {
     /// `root` is the folder that holds AssetPackages (…\MabinogiMobile_TW\appdata).
     pub fn open(root: &Path, lang: Lang) -> Result<Install> {
         let ap = root.join("AssetPackages");
-        if !ap.join("index").exists() && !ap.join("index.bak").exists() {
+        if !exists(&ap.join("index"))? && !exists(&ap.join("index.bak"))? {
             bail!(tr!(
                 lang,
                 "{} is not a Mabinogi Mobile game folder (AssetPackages\\index not found)",
@@ -241,21 +247,24 @@ impl Install {
         matches!(exe, Err(e) if e.raw_os_error() == Some(32)) // ERROR_SHARING_VIOLATION
     }
 
-    /// (family, member, name, directory) of every package directory that exists.
-    fn dirs(&self) -> Vec<(usize, usize, &'static str, PathBuf)> {
+    /// (family, member, name, directory) of every package directory that exists; one that cannot be checked
+    /// is an error.
+    fn dirs(&self) -> Result<Vec<(usize, usize, &'static str, PathBuf)>> {
         let mut out = Vec::new();
         for (family, members) in FAMILIES.iter().enumerate() {
             for (member, &name) in members.iter().enumerate() {
-                out.push((family, member, name, self.root.join(name)));
+                let dir = self.root.join(name);
+                if exists(&dir)? {
+                    out.push((family, member, name, dir));
+                }
             }
         }
-        out.retain(|d| d.3.exists());
-        out
+        Ok(out)
     }
 
     fn pkgs(&self) -> Result<Vec<Pkg>> {
         let mut out = Vec::new();
-        for (family, member, name, dir) in self.dirs() {
+        for (family, member, name, dir) in self.dirs()? {
             let live = fs::read(dir.join("index")).with_context(|| {
                 tr!(
                     self.lang,
@@ -300,7 +309,7 @@ impl Install {
         };
         let mut ours = false;
         let mut voices = Vec::new(); // the voice version of each patched package, None if unknown
-        for (_, _, _, dir) in self.dirs() {
+        for (_, _, _, dir) in self.dirs()? {
             let path = dir.join("index");
             let live = match fs::read(&path) {
                 Ok(live) => live,
@@ -338,7 +347,7 @@ impl Install {
 
     /// Scan the referenced audio bundles of every package; -> per package, those whose clips differ from JP.
     fn plan(&self, pkgs: &[Pkg], voices: &Voices, progress: Progress) -> Result<Vec<Vec<Item>>> {
-        // (pkg, blob) -> referenced slots, from the original main tables
+        // (pkg, blob) -> referenced slots, from the original indexes
         let mut blobs: BTreeMap<(usize, u16), Vec<u16>> = BTreeMap::new();
         for (pi, p) in pkgs.iter().enumerate() {
             for (b, s) in index::slots(&p.orig)? {
@@ -570,15 +579,15 @@ mod tests {
         .unwrap()
     }
 
-    /// An index whose main table names (blob, slot) and nothing else.
+    /// An index whose one asset entry names (blob, slot), and nothing else.
     fn index_naming(blob: u16, slot: u16) -> Vec<u8> {
         let mut b = Vec::new();
         b.extend(INDEX_MAGIC.to_le_bytes());
         b.extend(1u32.to_le_bytes());
         b.extend(blob.to_le_bytes());
         b.extend(slot.to_le_bytes());
-        b.extend(0u32.to_le_bytes()); // no dependencies
-        b.extend(1u32.to_le_bytes()); // trailing section starts with N
+        b.extend(0u32.to_le_bytes());
+        b.extend(1u32.to_le_bytes());
         b.extend([0u8; 4]);
         b
     }
@@ -683,5 +692,42 @@ mod tests {
         fs::write(root.join("cache").join("clips").join("old"), b"x").unwrap();
         voices.prune_cache().unwrap();
         assert!(!root.join("cache").join("clips").join("old").exists());
+    }
+
+    /// An apply whose cache cannot be cleaned stops before any game file changes.
+    #[test]
+    fn a_cache_that_cannot_be_pruned_stops_the_apply() {
+        let root = dir("apply-prune");
+        let ap = root.join("AssetPackages");
+        fs::create_dir_all(&ap).unwrap();
+        let mut orig = Vec::new();
+        orig.extend(INDEX_MAGIC.to_le_bytes());
+        for n in [0u32, 0, 0] {
+            orig.extend(n.to_le_bytes());
+        }
+        fs::write(ap.join("index"), &orig).unwrap();
+        let voices = no_voices(&root);
+        // An entry of the cache that is not a clip and cannot be deleted as one.
+        fs::create_dir_all(root.join("cache").join("clips").join("not-a-clip")).unwrap();
+        let install = Install::open(&root, Lang::default()).unwrap();
+        let Err(e) = install.apply(&voices, &|_, _, _| {}) else {
+            panic!("the cache cannot be pruned");
+        };
+        assert!(format!("{e:#}").contains("not-a-clip"), "{e:#}");
+        assert_eq!(fs::read(ap.join("index")).unwrap(), orig);
+        let names: Vec<_> = fs::read_dir(&ap)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["index"], "nothing written next to the index");
+    }
+
+    #[test]
+    fn a_folder_without_an_index_is_not_a_game_folder() {
+        let root = dir("open");
+        assert!(Install::open(&root, Lang::default()).is_err());
+        fs::create_dir_all(root.join("AssetPackages")).unwrap();
+        fs::write(root.join("AssetPackages").join("index.bak"), b"").unwrap();
+        assert!(Install::open(&root, Lang::default()).is_ok());
     }
 }

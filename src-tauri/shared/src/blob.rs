@@ -37,7 +37,7 @@ pub fn table(r: &mut impl Read) -> Result<Vec<(u64, u64)>> {
 }
 
 /// Append-only blob writer: bundles go in as they arrive (slot = arrival order), `finish` writes the
-/// offset table. Dropping an unfinished writer deletes the file.
+/// header. Dropping an unfinished writer deletes the file.
 pub struct Writer {
     path: PathBuf,
     f: Option<File>, // None once finished
