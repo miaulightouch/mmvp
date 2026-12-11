@@ -35,7 +35,7 @@ fn source() -> Res<Source> {
 }
 
 fn install() -> Res<Install> {
-    let root = locate::root().ok_or_else(|| tr!("Mabinogi Mobile (TW) was not found; choose the game folder", "找不到瑪奇 Mobile（台版），請手動選擇遊戲目錄"))?;
+    let root = locate::root().map_err(err)?.ok_or_else(|| tr!("Mabinogi Mobile (TW) was not found; choose the game folder", "找不到瑪奇 Mobile（台版），請手動選擇遊戲目錄"))?;
     Install::open(&root).map_err(err)
 }
 
@@ -84,7 +84,13 @@ fn set_lang(app: AppHandle, zh: bool) {
 async fn state() -> Res<View> {
     blocking(|| {
         let (root, experimental, game_running, status) = match install() {
-            Ok(i) => (Some(i.root.display().to_string()), locate::experimental(&i.root), i.game_running(), i.status().map_err(err)),
+            Ok(i) => {
+                let root = Some(i.root.display().to_string());
+                match locate::experimental(&i.root) {
+                    Ok(x) => (root, x, i.game_running(), i.status().map_err(err)),
+                    Err(e) => (root, true, i.game_running(), Err(err(e))),
+                }
+            }
             Err(e) => (None, false, false, Err(e)),
         };
         let error = status.as_ref().err().cloned();
@@ -98,7 +104,7 @@ async fn pick_root(app: AppHandle) -> Res<bool> {
     blocking(move || {
         let title = tr!("Choose the Mabinogi Mobile game folder (clients other than TW are experimental)", "選擇瑪奇 Mobile 遊戲目錄（台版以外為實驗性支援）");
         let Some(p) = app.dialog().file().set_title(title).blocking_pick_folder() else { return Ok(false) };
-        locate::set_root(&locate::normalize(&p.into_path().map_err(err)?).map_err(err)?);
+        locate::set_root(&locate::normalize(&p.into_path().map_err(err)?).map_err(err)?).map_err(err)?;
         Ok(true)
     })
     .await
@@ -133,6 +139,12 @@ async fn app_update() -> Res<Option<String>> {
     blocking(|| update::check().map_err(err)).await
 }
 
+/// Delete what the last self-update left behind; called by the front end once it can show the error.
+#[tauri::command]
+async fn cleanup_update() -> Res<()> {
+    blocking(|| update::cleanup_old().map_err(err)).await
+}
+
 #[tauri::command]
 async fn install_update(app: AppHandle) -> Res<()> {
     blocking(move || {
@@ -143,10 +155,9 @@ async fn install_update(app: AppHandle) -> Res<()> {
 }
 
 pub fn run() {
-    update::cleanup_old();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![set_lang, state, pick_root, voices, apply, restore, app_update, install_update])
+        .invoke_handler(tauri::generate_handler![set_lang, state, pick_root, voices, apply, restore, app_update, cleanup_update, install_update])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

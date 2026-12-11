@@ -111,18 +111,25 @@ impl Voices {
     pub fn clip(&self, sha1: &str) -> Result<Vec<u8>> {
         let data = fs::read(self.path(sha1)).with_context(|| tr!("voice {sha1} is not in the cache", "語音 {sha1} 不在快取"))?;
         if sha1_hex(&data) != sha1 {
-            let _ = fs::remove_file(self.path(sha1));
+            super::install::remove_if_exists(&self.path(sha1))?;
             bail!(tr!("cached voice {sha1} is damaged; apply again", "快取的語音 {sha1} 損壞，請重新套用"));
         }
         Ok(data)
     }
 
-    /// Drop cached clips the current version does not use.
-    pub fn prune_cache(&self) {
-        for e in fs::read_dir(&self.cache).into_iter().flatten().flatten() {
+    /// Drop cached clips the current version does not use. No cache yet is fine; a cache that cannot be listed
+    /// or a clip that cannot be deleted is an error.
+    pub fn prune_cache(&self) -> Result<()> {
+        let list = match fs::read_dir(&self.cache) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            r => r.with_context(|| self.cache.display().to_string())?,
+        };
+        for e in list {
+            let e = e.with_context(|| self.cache.display().to_string())?;
             if !self.manifest.clips.contains_key(e.file_name().to_string_lossy().as_ref()) {
-                let _ = fs::remove_file(e.path());
+                super::install::remove_if_exists(&e.path())?;
             }
         }
+        Ok(())
     }
 }

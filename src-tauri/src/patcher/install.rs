@@ -123,11 +123,35 @@ fn read_slot(path: &Path, slot: u16) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
-/// Our blobs (9876 / 9877) in a package directory, with their numbers.
-fn our_blobs(dir: &Path) -> Vec<(u16, PathBuf)> {
-    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
-    let ours = |e: &fs::DirEntry| blob_no(&e.file_name().to_string_lossy()).filter(|&b| index::is_ours(b));
-    entries.filter_map(|e| Some((ours(&e)?, e.path()))).collect()
+/// Our blobs (9876 / 9877) in a package directory, with their numbers. A directory that cannot be listed is an
+/// error, not one without our blobs: a blob left behind would never be deleted.
+fn our_blobs(dir: &Path) -> Result<Vec<(u16, PathBuf)>> {
+    let mut out = Vec::new();
+    for e in fs::read_dir(dir).with_context(|| dir.display().to_string())? {
+        let e = e.with_context(|| dir.display().to_string())?;
+        if let Some(b) = blob_no(&e.file_name().to_string_lossy()).filter(|&b| index::is_ours(b)) {
+            out.push((b, e.path()));
+        }
+    }
+    Ok(out)
+}
+
+/// Deletes `path`; one already gone is fine, any other failure is an error.
+pub(crate) fn remove_if_exists(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).with_context(|| path.display().to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// The marker in `dir`: None if there is none; one that cannot be read or parsed is an error, not "unknown voice".
+fn read_marker(dir: &Path) -> Result<Option<Marker>> {
+    let path = dir.join(MARKER);
+    match fs::read(&path) {
+        Ok(b) => Ok(Some(serde_json::from_slice(&b).with_context(|| path.display().to_string())?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| path.display().to_string()),
+    }
 }
 
 /// The blob number a family's live indexes do not use.
@@ -207,12 +231,17 @@ impl Install {
         let mut ours = false;
         let mut voices = Vec::new(); // the voice version of each patched package, None if unknown
         for (_, _, _, dir) in self.dirs() {
-            let Ok(live) = fs::read(dir.join("index")) else {
-                st.state = State::Missing;
-                return Ok(st);
+            let path = dir.join("index");
+            let live = match fs::read(&path) {
+                Ok(live) => live,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    st.state = State::Missing;
+                    return Ok(st);
+                }
+                Err(e) => return Err(e).with_context(|| path.display().to_string()),
             };
-            let marker: Option<Marker> = fs::read(dir.join(MARKER)).ok().and_then(|b| serde_json::from_slice(&b).ok());
-            ours |= marker.is_some() || !our_blobs(&dir).is_empty();
+            let marker = read_marker(&dir)?;
+            ours |= marker.is_some() || !our_blobs(&dir)?.is_empty();
             if !index::is_patched(&live)? {
                 continue;
             }
@@ -245,7 +274,11 @@ impl Install {
             let table = blob::table(&mut &data[..]).with_context(|| path.display().to_string())?;
             let mut out = Vec::new();
             for &s in slots {
-                let Some(raw) = table.get(s as usize).and_then(|&(a, z)| data.get(a as usize..z as usize)) else { continue };
+                // The index names it, so the blob must have it: the index and the blob do not belong together
+                // (the launcher is writing one of them).
+                let Some(raw) = table.get(s as usize).and_then(|&(a, z)| data.get(a as usize..z as usize)) else {
+                    bail!(tr!("{}: the index names slot {s}, which the blob does not have (is the launcher updating?)", "{}：index 指向的 slot {s} 不在 blob 裡（launcher 正在更新？）", path.display()));
+                };
                 let Some(mut a) = audio::Audio::parse(raw).with_context(|| format!("{}#{s}", path.display()))? else { continue };
                 let tw = a.hashes()?;
                 let differs = |(p, tw): (String, String)| voices.lookup(&a.name, &p).filter(|jp| *jp != tw).map(|jp| (p, jp.to_string()));
@@ -300,7 +333,7 @@ impl Install {
                 write_atomic(&p.dir.join("index"), new)?;
             }
             if *changed == 0 {
-                let _ = fs::remove_file(p.dir.join(MARKER));
+                remove_if_exists(&p.dir.join(MARKER))?;
                 continue;
             }
             let latest = &voices.latest;
@@ -308,7 +341,7 @@ impl Install {
             write_atomic(&p.dir.join(MARKER), &serde_json::to_vec_pretty(&m)?)?;
         }
         for (p, items) in pkgs.iter().zip(items) {
-            for (no, path) in our_blobs(&p.dir) {
+            for (no, path) in our_blobs(&p.dir)? {
                 if items.is_empty() || no != number[p.family] {
                     fs::remove_file(&path).with_context(|| path.display().to_string())?;
                 }
@@ -325,11 +358,12 @@ impl Install {
         let items = self.plan(&pkgs, voices, progress)?;
         let need: HashSet<String> = items.iter().flatten().flat_map(|i| i.jp.iter().map(|(_, h)| h.clone())).collect();
         voices.fetch(&need, &|d, t| progress(Step::Download, d, t))?;
+        // Before any game file changes: a cache that cannot be cleaned stops the apply instead of failing after it.
+        voices.prune_cache()?;
         let number = [spare_blob(&pkgs, 0)?, spare_blob(&pkgs, 1)?];
         let redirects = self.rebuild(&pkgs, &items, number, voices, progress)?;
         progress(Step::Commit, 0, 1);
         self.commit(&pkgs, &items, number, &redirects, voices)?;
-        voices.prune_cache();
         Ok(Applied { bundles: items.iter().map(Vec::len).sum(), clips: need.len() })
     }
 
@@ -341,11 +375,142 @@ impl Install {
             if p.patched {
                 write_atomic(&p.dir.join("index"), &p.orig)?;
             }
-            for (_, path) in our_blobs(&p.dir) {
+            for (_, path) in our_blobs(&p.dir)? {
                 fs::remove_file(&path).with_context(|| path.display().to_string())?;
             }
-            let _ = fs::remove_file(p.dir.join(MARKER));
+            remove_if_exists(&p.dir.join(MARKER))?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mmvp_shared::index::INDEX_MAGIC;
+    use mmvp_shared::site::{Latest, Manifest, Packs, LATEST, MANIFEST, PACKS, VERSION};
+
+    /// A fresh directory under this build's OUT_DIR, not the system temp dir.
+    fn dir(name: &str) -> PathBuf {
+        let d = Path::new(env!("OUT_DIR")).join("tests").join(name);
+        if d.exists() {
+            fs::remove_dir_all(&d).unwrap();
+        }
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A voice site with no clips, read from a local directory.
+    fn no_voices(root: &Path) -> Voices {
+        let site = root.join("site");
+        fs::create_dir_all(&site).unwrap();
+        let manifest = Manifest { version: VERSION, clips: Default::default(), default: Default::default(), bundles: Default::default() };
+        let raw = serde_json::to_vec(&manifest).unwrap();
+        let sha1 = sha1_hex(&raw);
+        let latest = Latest { version: VERSION, date: "2026-01-01".into(), manifest_sha1: sha1.clone(), clips: 0, bytes: 0 };
+        fs::write(site.join(MANIFEST), raw).unwrap();
+        fs::write(site.join(LATEST), serde_json::to_vec(&latest).unwrap()).unwrap();
+        fs::write(site.join(PACKS), serde_json::to_vec(&Packs { manifest_sha1: sha1, packs: Default::default() }).unwrap()).unwrap();
+        Voices::open(super::super::Source::new(&site.display().to_string()), &root.join("cache")).unwrap()
+    }
+
+    /// An index whose main table names (blob, slot) and nothing else.
+    fn index_naming(blob: u16, slot: u16) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend(INDEX_MAGIC.to_le_bytes());
+        b.extend(1u32.to_le_bytes());
+        b.extend(blob.to_le_bytes());
+        b.extend(slot.to_le_bytes());
+        b.extend(0u32.to_le_bytes()); // no dependencies
+        b.extend(1u32.to_le_bytes()); // trailing section starts with N
+        b.extend([0u8; 4]);
+        b
+    }
+
+    #[test]
+    fn only_a_missing_file_is_forgiven() {
+        let d = dir("remove");
+        remove_if_exists(&d.join("none")).unwrap();
+        fs::write(d.join("f"), b"x").unwrap();
+        remove_if_exists(&d.join("f")).unwrap();
+        assert!(!d.join("f").exists());
+        fs::create_dir(d.join("sub")).unwrap();
+        assert!(remove_if_exists(&d.join("sub")).is_err()); // not a file: the failure is returned
+    }
+
+    #[test]
+    fn a_marker_that_cannot_be_parsed_is_an_error() {
+        let d = dir("marker");
+        assert!(read_marker(&d).unwrap().is_none());
+        fs::write(d.join(MARKER), b"{").unwrap();
+        assert!(read_marker(&d).is_err());
+        let m = Marker { voice_id: "a".into(), voice_date: "b".into(), index_sha1: "c".into() };
+        fs::write(d.join(MARKER), serde_json::to_vec(&m).unwrap()).unwrap();
+        assert_eq!(read_marker(&d).unwrap().unwrap().voice_id, "a");
+    }
+
+    #[test]
+    fn our_blobs_of_an_unlistable_dir_is_an_error() {
+        let d = dir("ours");
+        assert!(our_blobs(&d.join("none")).is_err());
+        for f in ["0001.blob", "9876.blob", "9877.blob", "index"] {
+            fs::write(d.join(f), b"").unwrap();
+        }
+        let mut found: Vec<u16> = our_blobs(&d).unwrap().into_iter().map(|(b, _)| b).collect();
+        found.sort();
+        assert_eq!(found, [9876, 9877]);
+    }
+
+    #[test]
+    fn status_says_missing_only_for_a_missing_index() {
+        let root = dir("status");
+        let ap = root.join("AssetPackages");
+        fs::create_dir_all(&ap).unwrap();
+        fs::write(ap.join("index.bak"), b"").unwrap();
+        let install = Install::open(&root).unwrap();
+        assert!(matches!(install.status().unwrap().state, State::Missing));
+        fs::create_dir(ap.join("index")).unwrap(); // exists but cannot be read as a file
+        assert!(install.status().is_err());
+    }
+
+    #[test]
+    fn status_fails_on_a_broken_marker() {
+        let root = dir("status-marker");
+        let ap = root.join("AssetPackages");
+        fs::create_dir_all(&ap).unwrap();
+        fs::write(ap.join("index"), index_naming(1, 0)).unwrap();
+        fs::write(ap.join(MARKER), b"not json").unwrap();
+        let install = Install::open(&root).unwrap();
+        assert!(install.status().is_err());
+        fs::remove_file(ap.join(MARKER)).unwrap();
+        assert!(matches!(install.status().unwrap().state, State::Original));
+    }
+
+    #[test]
+    fn a_slot_the_blob_lacks_stops_the_plan() {
+        let root = dir("plan");
+        let ap = root.join("AssetPackages");
+        fs::create_dir_all(&ap).unwrap();
+        let mut w = blob::Writer::create(blob_path(&ap, 1), 2).unwrap();
+        w.append(b"a").unwrap();
+        w.append(b"b").unwrap();
+        w.finish().unwrap();
+        let orig = index_naming(1, 5); // the blob has slots 0 and 1 only
+        fs::write(ap.join("index"), &orig).unwrap();
+        let pkg = Pkg { name: "AssetPackages", family: 0, member: 0, dir: ap, live: orig.clone(), orig, patched: false };
+        let install = Install::open(&root).unwrap();
+        let e = install.plan(&[pkg], &no_voices(&root), &|_, _, _| {}).err().expect("slot 5 is not in the blob");
+        assert!(format!("{e:#}").contains("slot 5"), "{e:#}");
+    }
+
+    #[test]
+    fn no_cache_yet_is_nothing_to_prune() {
+        let root = dir("prune");
+        let voices = no_voices(&root);
+        voices.prune_cache().unwrap();
+        fs::create_dir_all(root.join("cache").join("clips")).unwrap();
+        fs::write(root.join("cache").join("clips").join("old"), b"x").unwrap();
+        voices.prune_cache().unwrap();
+        assert!(!root.join("cache").join("clips").join("old").exists());
     }
 }

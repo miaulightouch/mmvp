@@ -1,10 +1,10 @@
 //! JP client -> voice site directory (see mmvp_shared::site).
 use anyhow::{Context, Result};
-use mmvp_shared::audio::Audio;
+use mmvp_shared::audio::{Audio, Voice};
 use mmvp_shared::site::{is_placeholder, Clip, Latest, Manifest, Pack, Packs, LATEST, MANIFEST, MAX_FILE_SIZE, PACKS, VERSION};
 use mmvp_shared::{blob, index, sha1_hex, FAMILIES};
 use rayon::prelude::*;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ const LANDING: &str = include_str!("../site/index.html");
 const MAX_FILES: usize = 20_000;
 
 /// Voices of one blob: references (bundle name, path, sha1) and the first payload per sha1.
-type BlobVoices = (Vec<(String, String, String)>, Vec<(String, Map<String, Value>, Vec<u8>)>);
+type BlobVoices = (Vec<(String, String, String)>, Vec<Voice>);
 
 /// `slots`: the slots the package index references, sorted; the others are leftovers of older
 /// versions of a bundle and must not be dumped.
@@ -126,7 +126,10 @@ pub fn dump(jp_root: &Path, out: &Path, date: &str, repo: Option<&str>) -> Resul
     }
 
     let site = out.join(date);
-    let _ = fs::remove_dir_all(&site);
+    match fs::remove_dir_all(&site) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e).with_context(|| site.display().to_string()),
+        _ => {}
+    }
     fs::create_dir_all(site.join("clips"))?;
     fs::create_dir_all(site.join("packs"))?;
     let bytes: u64 = payloads.iter().map(|p| p.1.len() as u64).sum();
