@@ -40,6 +40,14 @@ fn audio_clip_tree() -> Vec<N> {
 fn asset_bundle_tree() -> Vec<N> {
     let mut t = vec![(0, "AssetBundle", "Base", -1, 0)];
     t.extend(string(1, "m_Name"));
+    t.extend([
+        (1, "vector", "m_PreloadTable", -1, 0),
+        (2, "Array", "Array", -1, 0),
+        (3, "int", "size", 4, 0),
+        (3, "PPtr<Object>", "data", -1, 0),
+        (4, "int", "m_FileID", 4, 0),
+        (4, "SInt64", "m_PathID", 8, 0),
+    ]);
     t.extend([(1, "map", "m_Container", -1, 0), (2, "Array", "Array", -1, 0), (3, "int", "size", 4, 0), (3, "pair", "data", -1, 0)]);
     t.extend(string(4, "first"));
     t.extend([
@@ -109,6 +117,7 @@ fn audio_clip(c: &ClipSpec, offset: u64) -> Vec<u8> {
 fn asset_bundle(clips: &[ClipSpec]) -> Vec<u8> {
     let mut w = W::default();
     w.str(BUNDLE_NAME);
+    w.i32(0); // empty preload table
     // a clip without a path still has a container entry with its path id, of another file (m_FileID 1)
     w.i32(clips.len() as i32);
     for c in clips {
@@ -178,6 +187,9 @@ pub fn serialized(types: &[(i32, Vec<N>)], objects: &[(i64, i32, Vec<u8>)]) -> V
         data.extend(bytes);
     }
     meta.extend(0i32.to_le_bytes()); // script types
+    meta.extend(0i32.to_le_bytes()); // externals
+    meta.extend(0i32.to_le_bytes()); // ref types
+    meta.push(0); // user information: empty string
     let data_offset = (HEADER + meta.len()).next_multiple_of(16);
     let mut out = Vec::new();
     out.extend([0u8; 8]);
