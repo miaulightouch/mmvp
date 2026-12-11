@@ -1,7 +1,10 @@
 //! JP client -> voice site directory (see mmvp_shared::site).
 use anyhow::{Context, Result};
 use mmvp_shared::audio::{Audio, Voice};
-use mmvp_shared::site::{is_placeholder, Clip, Latest, Manifest, Pack, Packs, LATEST, MANIFEST, MAX_FILE_SIZE, PACKS, VERSION};
+use mmvp_shared::site::{
+    is_placeholder, Clip, Latest, Manifest, Pack, Packs, LATEST, MANIFEST, MAX_FILE_SIZE, PACKS,
+    VERSION,
+};
 use mmvp_shared::{blob, index, sha1_hex, FAMILIES};
 use rayon::prelude::*;
 use serde_json::Value;
@@ -27,11 +30,23 @@ fn dump_blob(path: &Path, slots: &[u16]) -> Result<BlobVoices> {
     let (mut refs, mut clips): BlobVoices = Default::default();
     let table = blob::table(&mut &data[..]).with_context(|| path.display().to_string())?;
     for &i in slots {
-        let Some(&(s, e)) = table.get(i as usize) else { anyhow::bail!("{}: index references missing slot {i}", path.display()) };
-        let Some(mut audio) = Audio::parse(&data[s as usize..e as usize]).with_context(|| format!("{}#{i}", path.display()))? else { continue };
+        let Some(&(s, e)) = table.get(i as usize) else {
+            anyhow::bail!("{}: index references missing slot {i}", path.display())
+        };
+        let Some(mut audio) = Audio::parse(&data[s as usize..e as usize])
+            .with_context(|| format!("{}#{i}", path.display()))?
+        else {
+            continue;
+        };
         for (p, fields, bytes) in audio.voices()? {
             // no JP recording: leave the TW clip alone
-            if is_placeholder(bytes.len(), fields.get("m_Length").and_then(Value::as_f64).unwrap_or(0.0)) {
+            if is_placeholder(
+                bytes.len(),
+                fields
+                    .get("m_Length")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0),
+            ) {
                 continue;
             }
             let h = sha1_hex(&bytes);
@@ -49,7 +64,10 @@ fn dump_blob(path: &Path, slots: &[u16]) -> Result<BlobVoices> {
 pub fn dump(jp_root: &Path, out: &Path, date: &str, repo: Option<&str>) -> Result<PathBuf> {
     // the JP launcher deletes index files while it updates: never dump a half-written install
     if !jp_root.join("AssetPackages").join("index").exists() {
-        anyhow::bail!("{}\\AssetPackages\\index missing: is the JP launcher updating?", jp_root.display());
+        anyhow::bail!(
+            "{}\\AssetPackages\\index missing: is the JP launcher updating?",
+            jp_root.display()
+        );
     }
     let t0 = Instant::now();
     // only the slots each package index references, like the patcher (blob -> sorted slots)
@@ -59,7 +77,8 @@ pub fn dump(jp_root: &Path, out: &Path, date: &str, repo: Option<&str>) -> Resul
         if !dir.exists() {
             continue;
         }
-        let idx = fs::read(dir.join("index")).with_context(|| format!("{pkg}/index missing: is the JP launcher updating?"))?;
+        let idx = fs::read(dir.join("index"))
+            .with_context(|| format!("{pkg}/index missing: is the JP launcher updating?"))?;
         let mut by_blob: BTreeMap<u16, Vec<u16>> = BTreeMap::new();
         for (b, s) in index::slots(&idx).with_context(|| format!("{pkg}/index"))? {
             by_blob.entry(b).or_default().push(s);
@@ -70,15 +89,29 @@ pub fn dump(jp_root: &Path, out: &Path, date: &str, repo: Option<&str>) -> Resul
         }
     }
     // parallel, then merged in blob order: the output only depends on the input
-    let per_blob: Vec<BlobVoices> = blobs.par_iter().map(|(p, slots)| dump_blob(p, slots)).collect::<Result<_>>()?;
+    let per_blob: Vec<BlobVoices> = blobs
+        .par_iter()
+        .map(|(p, slots)| dump_blob(p, slots))
+        .collect::<Result<_>>()?;
 
-    let mut m = Manifest { version: VERSION, clips: BTreeMap::new(), default: BTreeMap::new(), bundles: BTreeMap::new() };
+    let mut m = Manifest {
+        version: VERSION,
+        clips: BTreeMap::new(),
+        default: BTreeMap::new(),
+        bundles: BTreeMap::new(),
+    };
     let mut votes: HashMap<String, Vec<(String, usize)>> = HashMap::new(); // path -> (sha1, count) in first-seen order
     let mut payloads: Vec<(String, Vec<u8>)> = Vec::new();
     for (refs, clips) in per_blob {
         for (h, fields, bytes) in clips {
             if !m.clips.contains_key(&h) {
-                m.clips.insert(h.clone(), Clip { size: bytes.len() as u64, fields });
+                m.clips.insert(
+                    h.clone(),
+                    Clip {
+                        size: bytes.len() as u64,
+                        fields,
+                    },
+                );
                 payloads.push((h, bytes));
             }
         }
@@ -100,9 +133,15 @@ pub fn dump(jp_root: &Path, out: &Path, date: &str, repo: Option<&str>) -> Resul
     let manifest_sha1 = sha1_hex(&raw);
 
     // packs: each clip goes into the pack of the first bundle (by name) that uses it
-    let by_sha1: HashMap<&str, &[u8]> = payloads.iter().map(|(h, d)| (h.as_str(), d.as_slice())).collect();
+    let by_sha1: HashMap<&str, &[u8]> = payloads
+        .iter()
+        .map(|(h, d)| (h.as_str(), d.as_slice()))
+        .collect();
     let mut packed: HashSet<&str> = HashSet::new();
-    let mut packs = Packs { manifest_sha1: manifest_sha1.clone(), packs: BTreeMap::new() };
+    let mut packs = Packs {
+        manifest_sha1: manifest_sha1.clone(),
+        packs: BTreeMap::new(),
+    };
     let mut pack_data: Vec<(String, Vec<u8>)> = Vec::new();
     for (bundle, paths) in &m.bundles {
         let (mut data, mut clips) = (Vec::new(), Vec::new());
@@ -119,17 +158,28 @@ pub fn dump(jp_root: &Path, out: &Path, date: &str, repo: Option<&str>) -> Resul
             anyhow::bail!("pack of {bundle}: {} bytes, Cloudflare Pages allows at most {MAX_FILE_SIZE} per file", data.len());
         }
         let h = sha1_hex(&data);
-        packs.packs.insert(h.clone(), Pack { bundle: bundle.clone(), size: data.len() as u64, clips });
+        packs.packs.insert(
+            h.clone(),
+            Pack {
+                bundle: bundle.clone(),
+                size: data.len() as u64,
+                clips,
+            },
+        );
         pack_data.push((h, data));
     }
     let files = m.clips.len() + pack_data.len() + 7;
     if files > MAX_FILES {
-        anyhow::bail!("{files} files: Cloudflare Pages allows at most {MAX_FILES} files per deployment");
+        anyhow::bail!(
+            "{files} files: Cloudflare Pages allows at most {MAX_FILES} files per deployment"
+        );
     }
 
     let site = out.join(date);
     match fs::remove_dir_all(&site) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e).with_context(|| site.display().to_string()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(e).with_context(|| site.display().to_string())
+        }
         _ => {}
     }
     fs::create_dir_all(site.join("clips"))?;
@@ -143,12 +193,21 @@ pub fn dump(jp_root: &Path, out: &Path, date: &str, repo: Option<&str>) -> Resul
     }
     fs::write(site.join(MANIFEST), &raw)?;
     fs::write(site.join(PACKS), serde_json::to_vec(&packs)?)?;
-    let latest = Latest { version: VERSION, date: date.into(), manifest_sha1, clips: m.clips.len(), bytes };
+    let latest = Latest {
+        version: VERSION,
+        date: date.into(),
+        manifest_sha1,
+        clips: m.clips.len(),
+        bytes,
+    };
     fs::write(site.join(LATEST), serde_json::to_vec_pretty(&latest)?)?;
     fs::write(site.join("_headers"), HEADERS)?;
     if let Some(repo) = repo {
         let html = LANDING
-            .replace("{{REPO_URL}}", &format!("https://github.com/{}", repo.trim_matches('/')))
+            .replace(
+                "{{REPO_URL}}",
+                &format!("https://github.com/{}", repo.trim_matches('/')),
+            )
             .replace("{{DATE}}", &latest.date)
             .replace("{{CLIPS}}", &latest.clips.to_string())
             .replace("{{MB}}", &format!("{:.0}", bytes as f64 / 1_048_576.0))

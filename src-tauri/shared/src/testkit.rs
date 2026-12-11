@@ -16,17 +16,30 @@ type N = (u8, &'static str, &'static str, i32, u32);
 
 /// The nodes of a string field `name` at `level`.
 fn string(level: u8, name: &'static str, align: u32) -> Vec<N> {
-    vec![(level, "string", name, -1, align), (level + 1, "Array", "Array", -1, ALIGN_META), (level + 2, "int", "size", 4, 0), (level + 2, "char", "data", 1, 0)]
+    vec![
+        (level, "string", name, -1, align),
+        (level + 1, "Array", "Array", -1, ALIGN_META),
+        (level + 2, "int", "size", 4, 0),
+        (level + 2, "char", "data", 1, 0),
+    ]
 }
 
 /// PPtr<Object> `name` at `level`.
 fn pptr(level: u8, name: &'static str) -> Vec<N> {
-    vec![(level, "PPtr<Object>", name, 12, 0), (level + 1, "int", "m_FileID", 4, 0), (level + 1, "SInt64", "m_PathID", 8, 0)]
+    vec![
+        (level, "PPtr<Object>", name, 12, 0),
+        (level + 1, "int", "m_FileID", 4, 0),
+        (level + 1, "SInt64", "m_PathID", 8, 0),
+    ]
 }
 
 /// AssetInfo `name` at `level`.
 fn asset_info(level: u8, name: &'static str) -> Vec<N> {
-    let mut t = vec![(level, "AssetInfo", name, 20, 0), (level + 1, "int", "preloadIndex", 4, 0), (level + 1, "int", "preloadSize", 4, 0)];
+    let mut t = vec![
+        (level, "AssetInfo", name, 20, 0),
+        (level + 1, "int", "preloadIndex", 4, 0),
+        (level + 1, "int", "preloadSize", 4, 0),
+    ];
     t.extend(pptr(level + 1, "asset"));
     t
 }
@@ -49,22 +62,39 @@ fn audio_clip_tree() -> Vec<N> {
         (1, "StreamedResource", "m_Resource", -1, 0),
     ]);
     t.extend(string(2, "m_Source", 0));
-    t.extend([(2, "FileSize", "m_Offset", 8, 0), (2, "UInt64", "m_Size", 8, 0), (1, "int", "m_CompressionFormat", 4, ALIGN_META)]);
+    t.extend([
+        (2, "FileSize", "m_Offset", 8, 0),
+        (2, "UInt64", "m_Size", 8, 0),
+        (1, "int", "m_CompressionFormat", 4, ALIGN_META),
+    ]);
     t
 }
 
 fn asset_bundle_tree() -> Vec<N> {
     let mut t = vec![(0, "AssetBundle", "Base", -1, 0)];
     t.extend(string(1, "m_Name", 0));
-    t.extend([(1, "vector", "m_PreloadTable", -1, 0), (2, "Array", "Array", -1, ALIGN_META), (3, "int", "size", 4, 0)]);
+    t.extend([
+        (1, "vector", "m_PreloadTable", -1, 0),
+        (2, "Array", "Array", -1, ALIGN_META),
+        (3, "int", "size", 4, 0),
+    ]);
     t.extend(pptr(3, "data"));
-    t.extend([(1, "map", "m_Container", -1, 0), (2, "Array", "Array", -1, 0), (3, "int", "size", 4, 0), (3, "pair", "data", -1, 0)]);
+    t.extend([
+        (1, "map", "m_Container", -1, 0),
+        (2, "Array", "Array", -1, 0),
+        (3, "int", "size", 4, 0),
+        (3, "pair", "data", -1, 0),
+    ]);
     t.extend(string(4, "first", 0));
     t.extend(asset_info(4, "second"));
     t.extend(asset_info(1, "m_MainAsset"));
     t.push((1, "unsigned int", "m_RuntimeCompatibility", 4, 0));
     t.extend(string(1, "m_AssetBundleName", 0));
-    t.extend([(1, "vector", "m_Dependencies", -1, 0), (2, "Array", "Array", -1, ALIGN_META), (3, "int", "size", 4, 0)]);
+    t.extend([
+        (1, "vector", "m_Dependencies", -1, 0),
+        (2, "Array", "Array", -1, ALIGN_META),
+        (3, "int", "size", 4, 0),
+    ]);
     t.extend(string(3, "data", 0));
     t.extend([
         (1, "bool", "m_IsStreamedSceneAssetBundle", 1, ALIGN_META),
@@ -130,9 +160,21 @@ pub const OTHER_FILE_PATH: &str = "assets/sound/voice/other_file_vo_";
 
 fn audio_clip(c: &ClipSpec, offset: u64) -> Vec<u8> {
     let mut w = W::default();
-    w.str(&format!("clip{}", c.path_id)).i32(1).i32(1).i32(c.frequency).i32(16).f32(c.length).u8(0).u8(0).align().i32(0);
+    w.str(&format!("clip{}", c.path_id))
+        .i32(1)
+        .i32(1)
+        .i32(c.frequency)
+        .i32(16)
+        .f32(c.length)
+        .u8(0)
+        .u8(0)
+        .align()
+        .i32(0);
     w.u8(1).u8(0).u8(0).align(); // preload, load in background, legacy 3D
-    w.str(&format!("archive:/{CAB}/{CAB}.resource")).i64(offset as i64).i64(c.data.len() as i64).i32(2);
+    w.str(&format!("archive:/{CAB}/{CAB}.resource"))
+        .i64(offset as i64)
+        .i64(c.data.len() as i64)
+        .i32(2);
     w.0
 }
 
@@ -140,7 +182,7 @@ fn asset_bundle(clips: &[ClipSpec]) -> Vec<u8> {
     let mut w = W::default();
     w.str(BUNDLE_NAME);
     w.i32(0); // empty preload table
-    // a clip without a path still has a container entry with its path id, of another file (m_FileID 1)
+              // a clip without a path still has a container entry with its path id, of another file (m_FileID 1)
     w.i32(clips.len() as i32);
     for c in clips {
         let (path, file) = match c.path {
@@ -247,7 +289,10 @@ pub fn bundle(clips: &[ClipSpec]) -> Vec<u8> {
         objects.push((c.path_id, 1, audio_clip(c, stream.len() as u64)));
         stream.extend(&c.data);
     }
-    let sf = serialized(&[(142, asset_bundle_tree()), (83, audio_clip_tree())], &objects);
+    let sf = serialized(
+        &[(142, asset_bundle_tree()), (83, audio_clip_tree())],
+        &objects,
+    );
     let resource = format!("{CAB}.resource");
     game_layout(&[(4, CAB, &sf), (0, &resource, &stream)])
 }

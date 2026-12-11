@@ -8,7 +8,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub fn data_dir() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("mmvp")
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("mmvp")
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -28,15 +31,30 @@ pub fn normalize(p: &Path, lang: Lang) -> Result<PathBuf> {
 /// None: no launcher database, no TW record in it, or the recorded folder is no longer a game folder.
 /// A database that cannot be read or parsed is an error, not "no TW install".
 fn nexon_launcher(lang: Lang) -> Result<Option<PathBuf>> {
-    let Some(appdata) = std::env::var_os("APPDATA") else { return Ok(None) };
-    launcher_record(&PathBuf::from(appdata).join("NexonLauncher").join("installed-apps.db"), lang)
+    let Some(appdata) = std::env::var_os("APPDATA") else {
+        return Ok(None);
+    };
+    launcher_record(
+        &PathBuf::from(appdata)
+            .join("NexonLauncher")
+            .join("installed-apps.db"),
+        lang,
+    )
 }
 
 fn launcher_record(db: &Path, lang: Lang) -> Result<Option<PathBuf>> {
-    let Some(bytes) = read_if_exists(db)? else { return Ok(None) };
-    let v: serde_json::Value = serde_json::from_slice(&bytes).with_context(|| db.display().to_string())?;
-    let Some(tw) = v.get("installedApps").and_then(|a| a.get("59826")) else { return Ok(None) };
-    let path = tw.get("installPath").and_then(|p| p.as_str()).with_context(|| format!("{}: 59826 has no installPath", db.display()))?;
+    let Some(bytes) = read_if_exists(db)? else {
+        return Ok(None);
+    };
+    let v: serde_json::Value =
+        serde_json::from_slice(&bytes).with_context(|| db.display().to_string())?;
+    let Some(tw) = v.get("installedApps").and_then(|a| a.get("59826")) else {
+        return Ok(None);
+    };
+    let path = tw
+        .get("installPath")
+        .and_then(|p| p.as_str())
+        .with_context(|| format!("{}: 59826 has no installPath", db.display()))?;
     Ok(normalize(Path::new(path), lang).ok())
 }
 
@@ -52,7 +70,9 @@ fn read_if_exists(path: &Path) -> Result<Option<Vec<u8>>> {
 /// True unless `root` is the TW install the Nexon Launcher records. Any folder with the same layout can
 /// be picked by hand, which lets clients of other regions be tried; only TW is verified.
 pub fn experimental(root: &Path, lang: Lang) -> Result<bool> {
-    let Some(tw) = nexon_launcher(lang)? else { return Ok(true) };
+    let Some(tw) = nexon_launcher(lang)? else {
+        return Ok(true);
+    };
     let canon = |p: &Path| fs::canonicalize(p).with_context(|| p.display().to_string());
     Ok(canon(&tw)? != canon(root)?)
 }
@@ -82,7 +102,9 @@ pub fn set_root(root: &Path) -> Result<()> {
 fn set_root_in(data: &Path, root: &Path) -> Result<()> {
     fs::create_dir_all(data).with_context(|| data.display().to_string())?;
     let path = data.join("settings.json");
-    let s = Settings { root: Some(root.to_path_buf()) };
+    let s = Settings {
+        root: Some(root.to_path_buf()),
+    };
     fs::write(&path, serde_json::to_vec_pretty(&s)?).with_context(|| path.display().to_string())
 }
 
@@ -132,7 +154,10 @@ mod tests {
         let root = game(&d.join("tw"));
         let record = serde_json::json!({ "installedApps": { "2943": { "installPath": "jp" }, "59826": { "installPath": root } } });
         fs::write(&db, record.to_string()).unwrap();
-        assert_eq!(super::launcher_record(&db, Lang::default()).unwrap(), Some(root));
+        assert_eq!(
+            super::launcher_record(&db, Lang::default()).unwrap(),
+            Some(root)
+        );
         fs::write(&db, r#"{"installedApps":{"2943":{"installPath":"jp"}}}"#).unwrap();
         assert_eq!(super::launcher_record(&db, Lang::default()).unwrap(), None); // JP only: never picked
         fs::write(&db, r#"{"installedApps":{"59826":{}}}"#).unwrap();

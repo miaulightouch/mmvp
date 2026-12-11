@@ -10,7 +10,10 @@ const MAGIC: u32 = 0xE5A9_C3BA;
 pub fn table(r: &mut impl Read) -> Result<Vec<(u64, u64)>> {
     let mut h = [0u8; 8];
     r.read_exact(&mut h)?;
-    let (magic, hdr_end) = (u32::from_le_bytes(h[..4].try_into()?), u32::from_le_bytes(h[4..].try_into()?) as u64);
+    let (magic, hdr_end) = (
+        u32::from_le_bytes(h[..4].try_into()?),
+        u32::from_le_bytes(h[4..].try_into()?) as u64,
+    );
     if magic != MAGIC || hdr_end < 8 {
         bail!("not a blob");
     }
@@ -18,7 +21,10 @@ pub fn table(r: &mut impl Read) -> Result<Vec<(u64, u64)>> {
     r.read_exact(&mut raw)?;
     let (ends, rest) = raw.as_chunks::<4>();
     if !rest.is_empty() {
-        bail!("blob header of {} bytes is not a whole number of slot ends", hdr_end);
+        bail!(
+            "blob header of {} bytes is not a whole number of slot ends",
+            hdr_end
+        );
     }
     let mut prev = hdr_end;
     Ok(ends
@@ -49,7 +55,13 @@ impl Writer {
         let mut f = File::create(&path).with_context(|| format!("create {}", path.display()))?;
         let hdr_end = 8 + 4 * count as u64;
         f.seek(SeekFrom::Start(hdr_end))?;
-        Ok(Writer { path, f: Some(f), count, ends: Vec::with_capacity(count), pos: hdr_end })
+        Ok(Writer {
+            path,
+            f: Some(f),
+            count,
+            ends: Vec::with_capacity(count),
+            pos: hdr_end,
+        })
     }
 
     /// -> slot of the appended bundle
@@ -65,7 +77,12 @@ impl Writer {
 
     pub fn finish(mut self) -> Result<()> {
         if self.ends.len() != self.count {
-            bail!("{}: {} of {} bundles written", self.path.display(), self.ends.len(), self.count);
+            bail!(
+                "{}: {} of {} bundles written",
+                self.path.display(),
+                self.ends.len(),
+                self.count
+            );
         }
         let mut hdr = Vec::with_capacity(8 + 4 * self.count);
         hdr.extend(MAGIC.to_le_bytes());

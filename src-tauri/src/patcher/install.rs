@@ -119,7 +119,9 @@ fn blob_path(dir: &Path, blob: u16) -> PathBuf {
 
 fn read_slot(path: &Path, slot: u16) -> Result<Vec<u8>> {
     let mut f = fs::File::open(path)?;
-    let (s, e) = *blob::table(&mut f)?.get(slot as usize).ok_or_else(|| anyhow!("no slot {slot}"))?;
+    let (s, e) = *blob::table(&mut f)?
+        .get(slot as usize)
+        .ok_or_else(|| anyhow!("no slot {slot}"))?;
     f.seek(SeekFrom::Start(s))?;
     let mut buf = vec![0; (e - s) as usize];
     f.read_exact(&mut buf)?;
@@ -142,7 +144,9 @@ fn our_blobs(dir: &Path) -> Result<Vec<(u16, PathBuf)>> {
 /// Deletes `path`; one already gone is fine, any other failure is an error.
 pub(crate) fn remove_if_exists(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).with_context(|| path.display().to_string()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| path.display().to_string())
+        }
         _ => Ok(()),
     }
 }
@@ -151,7 +155,9 @@ pub(crate) fn remove_if_exists(path: &Path) -> Result<()> {
 fn read_marker(dir: &Path) -> Result<Option<Marker>> {
     let path = dir.join(MARKER);
     match fs::read(&path) {
-        Ok(b) => Ok(Some(serde_json::from_slice(&b).with_context(|| path.display().to_string())?)),
+        Ok(b) => Ok(Some(
+            serde_json::from_slice(&b).with_context(|| path.display().to_string())?,
+        )),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e).with_context(|| path.display().to_string()),
     }
@@ -163,7 +169,11 @@ fn spare_blob(pkgs: &[Pkg], family: usize) -> Result<u16> {
     for p in pkgs.iter().filter(|p| p.family == family && p.patched) {
         used.extend(index::redirect_blobs(&p.live)?);
     }
-    Ok(if used.contains(&BLOBS[0]) { BLOBS[1] } else { BLOBS[0] })
+    Ok(if used.contains(&BLOBS[0]) {
+        BLOBS[1]
+    } else {
+        BLOBS[0]
+    })
 }
 
 /// One bundle with its JP clips in place.
@@ -171,13 +181,36 @@ fn rebuild_bundle(p: &Pkg, it: &Item, voices: &Voices) -> Result<Vec<u8>> {
     let raw = read_slot(&blob_path(&p.dir, it.blob), it.slot)?;
     let mut jp = HashMap::new();
     for (path, h) in &it.jp {
-        let fields = voices.fields(h).ok_or_else(|| anyhow!(tr!(voices.lang, "the manifest has no entry for {h}", "manifest 缺少 {h}")))?;
-        jp.insert(path.clone(), audio::Replacement { fields, data: voices.clip(h)? });
+        let fields = voices.fields(h).ok_or_else(|| {
+            anyhow!(tr!(
+                voices.lang,
+                "the manifest has no entry for {h}",
+                "manifest 缺少 {h}"
+            ))
+        })?;
+        jp.insert(
+            path.clone(),
+            audio::Replacement {
+                fields,
+                data: voices.clip(h)?,
+            },
+        );
     }
-    let audio = audio::Audio::parse(&raw)?.ok_or_else(|| anyhow!(tr!(voices.lang, "no voices in it (game files changed after the scan?)", "沒有語音（遊戲檔案在掃描後被改動？）")))?;
+    let audio = audio::Audio::parse(&raw)?.ok_or_else(|| {
+        anyhow!(tr!(
+            voices.lang,
+            "no voices in it (game files changed after the scan?)",
+            "沒有語音（遊戲檔案在掃描後被改動？）"
+        ))
+    })?;
     let (bundle, n) = audio.replace(&jp)?;
     if n < it.jp.len() {
-        bail!(tr!(voices.lang, "only {n} of {} clips were replaced", "只換了 {n}/{} 段語音", it.jp.len()));
+        bail!(tr!(
+            voices.lang,
+            "only {n} of {} clips were replaced",
+            "只換了 {n}/{} 段語音",
+            it.jp.len()
+        ));
     }
     Ok(bundle)
 }
@@ -187,14 +220,24 @@ impl Install {
     pub fn open(root: &Path, lang: Lang) -> Result<Install> {
         let ap = root.join("AssetPackages");
         if !ap.join("index").exists() && !ap.join("index.bak").exists() {
-            bail!(tr!(lang, "{} is not a Mabinogi Mobile game folder (AssetPackages\\index not found)", "{} 不是瑪奇 Mobile 的遊戲目錄（找不到 AssetPackages\\index）", root.display()));
+            bail!(tr!(
+                lang,
+                "{} is not a Mabinogi Mobile game folder (AssetPackages\\index not found)",
+                "{} 不是瑪奇 Mobile 的遊戲目錄（找不到 AssetPackages\\index）",
+                root.display()
+            ));
         }
-        Ok(Install { root: root.to_path_buf(), lang })
+        Ok(Install {
+            root: root.to_path_buf(),
+            lang,
+        })
     }
 
     /// True if this install's game is running: Windows refuses write access to a running exe.
     pub fn game_running(&self) -> bool {
-        let exe = fs::OpenOptions::new().write(true).open(self.root.join(GAME_EXE));
+        let exe = fs::OpenOptions::new()
+            .write(true)
+            .open(self.root.join(GAME_EXE));
         matches!(exe, Err(e) if e.raw_os_error() == Some(32)) // ERROR_SHARING_VIOLATION
     }
 
@@ -213,10 +256,22 @@ impl Install {
     fn pkgs(&self) -> Result<Vec<Pkg>> {
         let mut out = Vec::new();
         for (family, member, name, dir) in self.dirs() {
-            let live = fs::read(dir.join("index")).with_context(|| tr!(self.lang, "{name}/index is missing (is the launcher updating?)", "{name}/index 不存在（launcher 正在更新？）"))?;
+            let live = fs::read(dir.join("index")).with_context(|| {
+                tr!(
+                    self.lang,
+                    "{name}/index is missing (is the launcher updating?)",
+                    "{name}/index 不存在（launcher 正在更新？）"
+                )
+            })?;
             let patched = index::is_patched(&live).with_context(|| format!("{name}/index"))?;
             let orig = if patched {
-                let bak = fs::read(dir.join("index.bak")).with_context(|| tr!(self.lang, "{name}/index.bak is missing; repair the game with the launcher", "{name}/index.bak 不存在，請用 launcher 修復遊戲"))?;
+                let bak = fs::read(dir.join("index.bak")).with_context(|| {
+                    tr!(
+                        self.lang,
+                        "{name}/index.bak is missing; repair the game with the launcher",
+                        "{name}/index.bak 不存在，請用 launcher 修復遊戲"
+                    )
+                })?;
                 if index::is_patched(&bak)? {
                     bail!(tr!(self.lang, "{name}/index.bak is not an original index; repair the game with the launcher", "{name}/index.bak 不是原始檔，請用 launcher 修復遊戲"));
                 }
@@ -224,13 +279,25 @@ impl Install {
             } else {
                 live.clone()
             };
-            out.push(Pkg { name, family, member, dir, live, orig, patched });
+            out.push(Pkg {
+                name,
+                family,
+                member,
+                dir,
+                live,
+                orig,
+                patched,
+            });
         }
         Ok(out)
     }
 
     pub fn status(&self) -> Result<Status> {
-        let mut st = Status { state: State::Original, redirected: 0, voice: None };
+        let mut st = Status {
+            state: State::Original,
+            redirected: 0,
+            voice: None,
+        };
         let mut ours = false;
         let mut voices = Vec::new(); // the voice version of each patched package, None if unknown
         for (_, _, _, dir) in self.dirs() {
@@ -250,9 +317,18 @@ impl Install {
             }
             st.redirected += index::redirected_entries(&live)?;
             let marker = marker.filter(|m| m.index_sha1 == sha1_hex(&live));
-            voices.push(marker.map(|m| Voice { id: m.voice_id, date: m.voice_date }));
+            voices.push(marker.map(|m| Voice {
+                id: m.voice_id,
+                date: m.voice_date,
+            }));
         }
-        st.state = if !voices.is_empty() { State::Patched } else if ours { State::Reverted } else { State::Original };
+        st.state = if !voices.is_empty() {
+            State::Patched
+        } else if ours {
+            State::Reverted
+        } else {
+            State::Original
+        };
         voices.dedup();
         if let [voice] = voices.as_slice() {
             st.voice = voice.clone(); // every patched package has the same version
@@ -279,15 +355,31 @@ impl Install {
             for &s in slots {
                 // The index names it, so the blob must have it: the index and the blob do not belong together
                 // (the launcher is writing one of them).
-                let Some(raw) = table.get(s as usize).and_then(|&(a, z)| data.get(a as usize..z as usize)) else {
+                let Some(raw) = table
+                    .get(s as usize)
+                    .and_then(|&(a, z)| data.get(a as usize..z as usize))
+                else {
                     bail!(tr!(self.lang, "{}: the index names slot {s}, which the blob does not have (is the launcher updating?)", "{}：index 指向的 slot {s} 不在 blob 裡（launcher 正在更新？）", path.display()));
                 };
-                let Some(mut a) = audio::Audio::parse(raw).with_context(|| format!("{}#{s}", path.display()))? else { continue };
+                let Some(mut a) =
+                    audio::Audio::parse(raw).with_context(|| format!("{}#{s}", path.display()))?
+                else {
+                    continue;
+                };
                 let tw = a.hashes()?;
-                let differs = |(p, tw): (String, String)| voices.lookup(&a.name, &p).filter(|jp| *jp != tw).map(|jp| (p, jp.to_string()));
+                let differs = |(p, tw): (String, String)| {
+                    voices
+                        .lookup(&a.name, &p)
+                        .filter(|jp| *jp != tw)
+                        .map(|jp| (p, jp.to_string()))
+                };
                 let jp: Vec<(String, String)> = tw.into_iter().filter_map(differs).collect();
                 if !jp.is_empty() {
-                    out.push(Item { blob: b, slot: s, jp });
+                    out.push(Item {
+                        blob: b,
+                        slot: s,
+                        jp,
+                    });
                 }
             }
             progress(Step::Scan, done.fetch_add(1, Ordering::Relaxed) + 1, total);
@@ -302,17 +394,33 @@ impl Install {
 
     /// Rebuild every item into its package's blob `number[family]`, in parallel, each bundle appended
     /// as it is done.
-    fn rebuild(&self, pkgs: &[Pkg], items: &[Vec<Item>], number: [u16; 2], voices: &Voices, progress: Progress) -> Result<Redirects> {
+    fn rebuild(
+        &self,
+        pkgs: &[Pkg],
+        items: &[Vec<Item>],
+        number: [u16; 2],
+        voices: &Voices,
+        progress: Progress,
+    ) -> Result<Redirects> {
         let total = items.iter().map(Vec::len).sum::<usize>() as u64;
         let done = AtomicU64::new(0);
         let mut redirects = Redirects::default();
-        for (p, items) in pkgs.iter().zip(items).filter(|(_, items)| !items.is_empty()) {
+        for (p, items) in pkgs
+            .iter()
+            .zip(items)
+            .filter(|(_, items)| !items.is_empty())
+        {
             let no = number[p.family];
             let writer = Mutex::new(blob::Writer::create(blob_path(&p.dir, no), items.len())?);
             let one = |it: &Item| -> Result<(Key, Key)> {
-                let bundle = rebuild_bundle(p, it, voices).with_context(|| format!("{}/{:04}.blob#{}", p.name, it.blob, it.slot))?;
+                let bundle = rebuild_bundle(p, it, voices)
+                    .with_context(|| format!("{}/{:04}.blob#{}", p.name, it.blob, it.slot))?;
                 let slot = writer.lock().unwrap().append(&bundle)?;
-                progress(Step::Rebuild, done.fetch_add(1, Ordering::Relaxed) + 1, total);
+                progress(
+                    Step::Rebuild,
+                    done.fetch_add(1, Ordering::Relaxed) + 1,
+                    total,
+                );
                 Ok(((it.blob, it.slot), (no, slot)))
             };
             redirects[p.family][p.member] = items.par_iter().map(one).collect::<Result<_>>()?;
@@ -323,10 +431,20 @@ impl Install {
 
     /// index.bak -> indexes (a family's indexes point into each other's blobs) -> markers -> old blobs.
     /// The new blobs are already in place, so an interruption leaves every index pointing at existing files.
-    fn commit(&self, pkgs: &[Pkg], items: &[Vec<Item>], number: [u16; 2], redirects: &Redirects, voices: &Voices) -> Result<()> {
+    fn commit(
+        &self,
+        pkgs: &[Pkg],
+        items: &[Vec<Item>],
+        number: [u16; 2],
+        redirects: &Redirects,
+        voices: &Voices,
+    ) -> Result<()> {
         let mut new_index = Vec::new();
         for p in pkgs {
-            new_index.push(index::patch(&p.orig, &redirects[p.family]).with_context(|| format!("{}/index", p.name))?);
+            new_index.push(
+                index::patch(&p.orig, &redirects[p.family])
+                    .with_context(|| format!("{}/index", p.name))?,
+            );
         }
         for p in pkgs.iter().filter(|p| !p.patched) {
             write_atomic(&p.dir.join("index.bak"), &p.live)?;
@@ -340,7 +458,11 @@ impl Install {
                 continue;
             }
             let latest = &voices.latest;
-            let m = Marker { voice_id: latest.manifest_sha1.clone(), voice_date: latest.date.clone(), index_sha1: sha1_hex(new) };
+            let m = Marker {
+                voice_id: latest.manifest_sha1.clone(),
+                voice_date: latest.date.clone(),
+                index_sha1: sha1_hex(new),
+            };
             write_atomic(&p.dir.join(MARKER), &serde_json::to_vec_pretty(&m)?)?;
         }
         for (p, items) in pkgs.iter().zip(items) {
@@ -359,7 +481,11 @@ impl Install {
         }
         let pkgs = self.pkgs()?;
         let items = self.plan(&pkgs, voices, progress)?;
-        let need: HashSet<String> = items.iter().flatten().flat_map(|i| i.jp.iter().map(|(_, h)| h.clone())).collect();
+        let need: HashSet<String> = items
+            .iter()
+            .flatten()
+            .flat_map(|i| i.jp.iter().map(|(_, h)| h.clone()))
+            .collect();
         voices.fetch(&need, &|d, t| progress(Step::Download, d, t))?;
         // Before any game file changes: a cache that cannot be cleaned stops the apply instead of failing after it.
         voices.prune_cache()?;
@@ -367,7 +493,10 @@ impl Install {
         let redirects = self.rebuild(&pkgs, &items, number, voices, progress)?;
         progress(Step::Commit, 0, 1);
         self.commit(&pkgs, &items, number, &redirects, voices)?;
-        Ok(Applied { bundles: items.iter().map(Vec::len).sum(), clips: need.len() })
+        Ok(Applied {
+            bundles: items.iter().map(Vec::len).sum(),
+            clips: need.len(),
+        })
     }
 
     pub fn restore(&self) -> Result<()> {
@@ -407,14 +536,38 @@ mod tests {
     fn no_voices(root: &Path) -> Voices {
         let site = root.join("site");
         fs::create_dir_all(&site).unwrap();
-        let manifest = Manifest { version: VERSION, clips: Default::default(), default: Default::default(), bundles: Default::default() };
+        let manifest = Manifest {
+            version: VERSION,
+            clips: Default::default(),
+            default: Default::default(),
+            bundles: Default::default(),
+        };
         let raw = serde_json::to_vec(&manifest).unwrap();
         let sha1 = sha1_hex(&raw);
-        let latest = Latest { version: VERSION, date: "2026-01-01".into(), manifest_sha1: sha1.clone(), clips: 0, bytes: 0 };
+        let latest = Latest {
+            version: VERSION,
+            date: "2026-01-01".into(),
+            manifest_sha1: sha1.clone(),
+            clips: 0,
+            bytes: 0,
+        };
         fs::write(site.join(MANIFEST), raw).unwrap();
         fs::write(site.join(LATEST), serde_json::to_vec(&latest).unwrap()).unwrap();
-        fs::write(site.join(PACKS), serde_json::to_vec(&Packs { manifest_sha1: sha1, packs: Default::default() }).unwrap()).unwrap();
-        Voices::open(super::super::Source::new(&site.display().to_string()), &root.join("cache"), Lang::default()).unwrap()
+        fs::write(
+            site.join(PACKS),
+            serde_json::to_vec(&Packs {
+                manifest_sha1: sha1,
+                packs: Default::default(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        Voices::open(
+            super::super::Source::new(&site.display().to_string()),
+            &root.join("cache"),
+            Lang::default(),
+        )
+        .unwrap()
     }
 
     /// An index whose main table names (blob, slot) and nothing else.
@@ -447,7 +600,11 @@ mod tests {
         assert!(read_marker(&d).unwrap().is_none());
         fs::write(d.join(MARKER), b"{").unwrap();
         assert!(read_marker(&d).is_err());
-        let m = Marker { voice_id: "a".into(), voice_date: "b".into(), index_sha1: "c".into() };
+        let m = Marker {
+            voice_id: "a".into(),
+            voice_date: "b".into(),
+            index_sha1: "c".into(),
+        };
         fs::write(d.join(MARKER), serde_json::to_vec(&m).unwrap()).unwrap();
         assert_eq!(read_marker(&d).unwrap().unwrap().voice_id, "a");
     }
@@ -500,9 +657,20 @@ mod tests {
         w.finish().unwrap();
         let orig = index_naming(1, 5); // the blob has slots 0 and 1 only
         fs::write(ap.join("index"), &orig).unwrap();
-        let pkg = Pkg { name: "AssetPackages", family: 0, member: 0, dir: ap, live: orig.clone(), orig, patched: false };
+        let pkg = Pkg {
+            name: "AssetPackages",
+            family: 0,
+            member: 0,
+            dir: ap,
+            live: orig.clone(),
+            orig,
+            patched: false,
+        };
         let install = Install::open(&root, Lang::default()).unwrap();
-        let e = install.plan(&[pkg], &no_voices(&root), &|_, _, _| {}).err().expect("slot 5 is not in the blob");
+        let e = install
+            .plan(&[pkg], &no_voices(&root), &|_, _, _| {})
+            .err()
+            .expect("slot 5 is not in the blob");
         assert!(format!("{e:#}").contains("slot 5"), "{e:#}");
     }
 

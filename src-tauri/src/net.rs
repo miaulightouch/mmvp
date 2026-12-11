@@ -27,13 +27,18 @@ pub fn get(url: &str, progress: &dyn Fn(u64, u64)) -> Result<Vec<u8>> {
         }
         let resp = match agent().get(url).call() {
             Ok(r) => r,
-            Err(ureq::Error::Status(code, _)) if (400..500).contains(&code) => bail!("{url}: HTTP {code}"),
+            Err(ureq::Error::Status(code, _)) if (400..500).contains(&code) => {
+                bail!("{url}: HTTP {code}")
+            }
             Err(e) => {
                 last = e.to_string();
                 continue;
             }
         };
-        let total: u64 = resp.header("Content-Length").and_then(|s| s.parse().ok()).unwrap_or(0);
+        let total: u64 = resp
+            .header("Content-Length")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
         let mut body = Vec::with_capacity(total as usize);
         let mut r = resp.into_reader().take(512 << 20);
         let mut buf = [0u8; 64 << 10];
