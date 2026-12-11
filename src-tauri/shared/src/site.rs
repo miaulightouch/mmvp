@@ -27,10 +27,10 @@ pub fn is_voice(path: &str) -> bool {
             .any(|(i, _)| matches!(p.as_bytes().get(i + 3), Some(b'_' | b'x' | b'0'..=b'9')))
 }
 
-/// Below this many bytes per second of `m_Length` a clip is a silent placeholder: JP ships 288-byte,
-/// 1.25 s clips (231 B/s) where it has no recording, real voices start at 1.8 kB/s.
-/// INFERRED from one JP version (63 placeholders): any threshold between 231 and 1.8 k fits it, and a
-/// later version could ship placeholders of another size.
+/// Below this many bytes per second of `m_Length` a clip is a silent placeholder, which JP ships where
+/// it has no recording. INFERRED from one JP version, where placeholders sit far below this and real
+/// voices far above: other thresholds fit it as well, and a later version could ship placeholders of
+/// another size.
 pub const MIN_BYTES_PER_SEC: f64 = 1000.0;
 
 /// True for a placeholder clip of `bytes` raw audio and `length` seconds; never published.
@@ -44,19 +44,15 @@ mod tests {
 
     #[test]
     fn voice_paths() {
-        assert!(is_voice(
-            "assets/patchableassets/sound/voice/npc/story/a.wav"
-        ));
-        assert!(is_voice(
-            "…/cutscene/main/g1/c1/voice/q_main_g1_c1_0220_20_awakenglas_greymaze_vo_01.wav"
-        ));
-        assert!(is_voice(
-            "…/naozone/sfx/q_opening_a1_40_portalbreakdown_naozwhite_vo1.wav"
-        ));
-        assert!(is_voice("…/monster/succubus/sfx_succubus_attack_vox.wav"));
-        assert!(is_voice("…/monster/x/sfx_x_vox-01.wav"));
-        assert!(!is_voice("…/sfx/sfx_volcano_loop.wav"));
-        assert!(!is_voice("…/bgm/bgm_sub_quest_luasong.wav"));
+        assert!(is_voice("assets/a/voice/b/c.wav"));
+        assert!(is_voice("assets/a/VOICE/c.wav"));
+        assert!(is_voice("…/a/b_vo_01.wav"));
+        assert!(is_voice("…/a/sfx/b_vo1.wav"));
+        assert!(is_voice("…/a/sfx_b_vox.wav"));
+        assert!(is_voice("…/a/sfx_b_vox-01.wav"));
+        assert!(!is_voice("…/sfx/sfx_volume_loop.wav"));
+        assert!(!is_voice("…/bgm/bgm_a_voyage.wav"));
+        assert!(!is_voice("…/a/b_vo.wav"));
     }
 
     #[test]
@@ -76,8 +72,10 @@ mod tests {
 
     #[test]
     fn placeholders() {
-        assert!(is_placeholder(288, 1.2466));
-        assert!(!is_placeholder(3072, 1.64));
+        assert!(is_placeholder(100, 1.0));
+        assert!(!is_placeholder(1000, 1.0));
+        assert!(!is_placeholder(5000, 2.0));
+        assert!(!is_placeholder(0, 0.0));
     }
 }
 

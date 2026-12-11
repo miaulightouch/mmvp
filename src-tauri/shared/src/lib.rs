@@ -13,7 +13,7 @@ mod typetree;
 mod unityfs;
 
 /// Package directories of a client install, relative to its root, as [base package, Starter
-/// sub-package] per family; bit 15 of an index location selects the member.
+/// sub-package] per family; `index::FLAG` selects the member.
 pub static FAMILIES: [[&str; 2]; 2] = [
     ["AssetPackages", "AssetPackages/Starter"],
     ["ResourcesPackage", "ResourcesPackage/Starter"],

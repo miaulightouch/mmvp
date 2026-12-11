@@ -1,5 +1,5 @@
 //! blob::Writer and blob::table against each other, in a directory of this build (not the system temp dir).
-use mmvp_shared::blob::{table, Writer};
+use mmvp_shared::blob::{table, Writer, MAGIC};
 use std::fs::{self, File};
 use std::path::PathBuf;
 
@@ -28,7 +28,7 @@ fn roundtrip() {
 #[test]
 fn a_header_that_is_not_whole_slot_ends_is_an_error() {
     let mut b = Vec::new();
-    b.extend(0xE5A9_C3BAu32.to_le_bytes());
+    b.extend(MAGIC.to_le_bytes());
     b.extend(14u32.to_le_bytes()); // header end 14: 6 bytes of slot ends, one and a half
     b.extend([0u8; 6]);
     assert!(table(&mut &b[..]).is_err());

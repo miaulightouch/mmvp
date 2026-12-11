@@ -283,14 +283,14 @@ mod tests {
         vec![
             ClipSpec {
                 path_id: 10,
-                path: Some("assets/sound/voice/npc/a_vo_01.wav"),
+                path: Some("assets/x/voice/a_vo_01.wav"),
                 frequency: 44100,
                 length: 1.5,
                 data: audio(100, 1),
             },
             ClipSpec {
                 path_id: 11,
-                path: Some("assets/sound/sfx/door.wav"),
+                path: Some("assets/x/sfx/b.wav"),
                 frequency: 22050,
                 length: 0.5,
                 data: audio(70, 2),
@@ -331,7 +331,7 @@ mod tests {
         let voices = a.voices().unwrap();
         assert_eq!(voices.len(), 1); // the door is not a voice
         let (path, fields, data) = &voices[0];
-        assert_eq!(path, "assets/sound/voice/npc/a_vo_01.wav");
+        assert_eq!(path, "assets/x/voice/a_vo_01.wav");
         assert_eq!(data, &clips()[0].data);
         assert_eq!(
             fields.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -361,7 +361,7 @@ mod tests {
         .collect();
         let jp_data = audio(250, 9);
         let jp = HashMap::from([(
-            "assets/sound/voice/npc/a_vo_01.wav".to_string(),
+            "assets/x/voice/a_vo_01.wav".to_string(),
             Replacement {
                 fields: &jp_fields,
                 data: jp_data.clone(),
@@ -424,7 +424,7 @@ mod tests {
             .into_iter()
             .collect();
         let jp = HashMap::from([(
-            "assets/sound/voice/npc/a_vo_01.wav".to_string(),
+            "assets/x/voice/a_vo_01.wav".to_string(),
             Replacement {
                 fields: &bad,
                 data: vec![1],
@@ -435,7 +435,7 @@ mod tests {
             .into_iter()
             .collect();
         let jp = HashMap::from([(
-            "assets/sound/voice/npc/a_vo_01.wav".to_string(),
+            "assets/x/voice/a_vo_01.wav".to_string(),
             Replacement {
                 fields: &missing,
                 data: vec![1],

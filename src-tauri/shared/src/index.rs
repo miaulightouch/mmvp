@@ -1,18 +1,11 @@
-//! Package `index` ([確認] layout, little-endian):
-//!   u32 magic 0xE6A9C3BA, u32 N
-//!   (u16 blob, u16 slot)[N]                         asset entry -> bundle location
-//!   u32 M, M x { (u16 blob, u16 slot) key, u32 C, (u16 blob, u16 slot)[C] }
-//!                                                   bundle location -> locations of its dependencies
-//!   u32 N, 16-byte value[N], u32[] ...              per-entry data without locations, kept as-is
-//! The blob field's bit 15 selects the package: 0 = the family's base package (AssetPackages,
-//! ResourcesPackage), 1 = its Starter sub-package ([確認] every entry of a */Starter main table has it,
-//! and dependency lists mix both). A redirected bundle must be rewritten in both tables: the game
-//! looks up a bundle's dependencies by the location it loads it from.
+//! Package `index`: the table that tells the game which bundle each asset is in and which bundles
+//! each bundle depends on. A redirected bundle must be rewritten everywhere the index names it: the
+//! game looks up a bundle's dependencies by the location it loads it from.
 use anyhow::{bail, Result};
 use std::collections::{HashMap, HashSet};
 
 pub const INDEX_MAGIC: u32 = 0xE6A9_C3BA;
-/// Bit 15 of the blob field: the bundle lives in the Starter sub-package.
+/// Set in the blob field of a location in the Starter sub-package.
 pub const FLAG: u16 = 0x8000;
 pub const MASK: u16 = 0x7FFF;
 /// The blobs mmvp writes: one per package, alternating between the two so a re-apply never
