@@ -128,7 +128,7 @@ pub fn write(like: &Bundle, nodes: &[(u32, &str, &[u8])]) -> Vec<u8> {
     write_raw(like.version, &like.player_ver, &like.engine_ver, nodes)
 }
 
-fn write_raw(version: u32, player_ver: &str, engine_ver: &str, nodes: &[(u32, &str, &[u8])]) -> Vec<u8> {
+pub(crate) fn write_raw(version: u32, player_ver: &str, engine_ver: &str, nodes: &[(u32, &str, &[u8])]) -> Vec<u8> {
     let total: usize = nodes.iter().map(|n| n.2.len()).sum();
     let mut file_data = Vec::with_capacity(total);
     for n in nodes {

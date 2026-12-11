@@ -7,6 +7,8 @@ pub mod index;
 mod rd;
 mod serialized;
 pub mod site;
+#[cfg(test)]
+mod testkit;
 mod typetree;
 mod unityfs;
 

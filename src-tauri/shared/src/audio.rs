@@ -194,3 +194,148 @@ fn set(buf: &mut [u8], base: usize, field: Option<&Val>, v: &Value) -> Result<()
     buf[base + off..base + off + size].copy_from_slice(&bytes);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::serialized::TNode;
+    use crate::testkit::{self, ClipSpec};
+
+    fn audio(n: usize, seed: u8) -> Vec<u8> {
+        (0..n).map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed)).collect()
+    }
+
+    fn clips() -> Vec<ClipSpec> {
+        vec![
+            ClipSpec { path_id: 10, path: Some("assets/sound/voice/npc/a_vo_01.wav"), frequency: 44100, length: 1.5, data: audio(100, 1) },
+            ClipSpec { path_id: 11, path: Some("assets/sound/sfx/door.wav"), frequency: 22050, length: 0.5, data: audio(70, 2) },
+            ClipSpec { path_id: 12, path: None, frequency: 48000, length: 2.0, data: audio(33, 3) },
+        ]
+    }
+
+    /// The fixture's AudioClip type tree as the parser reads it.
+    fn clip_tree() -> Vec<TNode> {
+        let raw = testkit::bundle(&clips());
+        let mut b = Bundle::parse(&raw).unwrap();
+        let sf = SerializedFile::parse(b.node_data(0).unwrap()).unwrap();
+        sf.types.iter().find(|t| t.class_id == AUDIO_CLIP).unwrap().tree.clone()
+    }
+
+    #[test]
+    fn finds_the_name_paths_and_audio() {
+        let raw = testkit::bundle(&clips());
+        let mut a = Audio::parse(&raw).unwrap().expect("has clips");
+        assert_eq!(a.name, testkit::BUNDLE_NAME);
+        let want: Vec<(String, String)> = clips().iter().filter_map(|c| Some((c.path?.to_string(), crate::sha1_hex(&c.data)))).collect();
+        assert_eq!(a.hashes().unwrap(), want); // the clip without a container path is left out
+        let voices = a.voices().unwrap();
+        assert_eq!(voices.len(), 1); // the door is not a voice
+        let (path, fields, data) = &voices[0];
+        assert_eq!(path, "assets/sound/voice/npc/a_vo_01.wav");
+        assert_eq!(data, &clips()[0].data);
+        assert_eq!(fields.keys().map(String::as_str).collect::<Vec<_>>(), FIELDS);
+        assert_eq!(fields["m_Frequency"], 44100);
+        assert_eq!(fields["m_Length"], 1.5);
+        assert_eq!(fields["m_Ambisonic"], false);
+    }
+
+    #[test]
+    fn not_a_bundle_or_no_audio_is_none() {
+        assert!(Audio::parse(b"not a bundle").unwrap().is_none());
+        assert!(Audio::parse(&testkit::bundle_without_audio()).unwrap().is_none());
+    }
+
+    #[test]
+    fn replace_changes_only_the_named_clip() {
+        let raw = testkit::bundle(&clips());
+        let jp_fields: Map<String, Value> = [("m_Frequency".to_string(), Value::from(24000)), ("m_Length".to_string(), Value::from(3.25))].into_iter().collect();
+        let jp_data = audio(250, 9);
+        let jp = HashMap::from([("assets/sound/voice/npc/a_vo_01.wav".to_string(), Replacement { fields: &jp_fields, data: jp_data.clone() })]);
+        let (out, n) = Audio::parse(&raw).unwrap().unwrap().replace(&jp).unwrap();
+        assert_eq!(n, 1);
+
+        let mut after = Audio::parse(&out).unwrap().unwrap();
+        let hashes = after.hashes().unwrap();
+        assert_eq!(hashes[0].1, crate::sha1_hex(&jp_data));
+        assert_eq!(hashes[1].1, crate::sha1_hex(&clips()[1].data)); // untouched clip, moved
+        assert_eq!(after.bytes(2).unwrap(), clips()[2].data.as_slice()); // the one without a path too
+        let v = &after.clips[0].val;
+        assert_eq!(v.get("m_Frequency").and_then(Val::int), Some(24000));
+        assert_eq!(v.get("m_Length").and_then(Val::json), Some(Value::from(3.25)));
+        assert_eq!(v.get("m_Channels").and_then(Val::int), Some(1)); // not in the replacement
+        for c in &after.clips {
+            assert_eq!(c.offset % ALIGN, 0);
+        }
+
+        // the serialized file keeps its size and changes only in the overwritten fields
+        let (mut before_b, mut after_b) = (Bundle::parse(&raw).unwrap(), Bundle::parse(&out).unwrap());
+        let (sf0, sf1) = (before_b.node_data(0).unwrap().to_vec(), after_b.node_data(0).unwrap().to_vec());
+        assert_eq!(sf0.len(), sf1.len());
+        let changed = sf0.iter().zip(&sf1).filter(|(a, b)| a != b).count();
+        assert!(changed > 0 && changed <= 4 + 4 + 8 * 6, "{changed} bytes changed"); // frequency, length, offsets, sizes
+    }
+
+    #[test]
+    fn replace_without_a_match_changes_nothing_but_the_packing() {
+        let raw = testkit::bundle(&clips());
+        let (out, n) = Audio::parse(&raw).unwrap().unwrap().replace(&HashMap::new()).unwrap();
+        assert_eq!(n, 0);
+        let mut b = Bundle::parse(&out).unwrap();
+        let mut a = Bundle::parse(&raw).unwrap();
+        for i in 0..a.nodes.len() {
+            assert_eq!(a.node_data(i).unwrap(), b.node_data(i).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_field_of_the_wrong_kind_is_an_error() {
+        let raw = testkit::bundle(&clips());
+        let bad: Map<String, Value> = [("m_Frequency".to_string(), Value::from("fast"))].into_iter().collect();
+        let jp = HashMap::from([("assets/sound/voice/npc/a_vo_01.wav".to_string(), Replacement { fields: &bad, data: vec![1] })]);
+        assert!(Audio::parse(&raw).unwrap().unwrap().replace(&jp).is_err());
+        let missing: Map<String, Value> = [("m_NoSuchField".to_string(), Value::from(1))].into_iter().collect();
+        let jp = HashMap::from([("assets/sound/voice/npc/a_vo_01.wav".to_string(), Replacement { fields: &missing, data: vec![1] })]);
+        assert!(Audio::parse(&raw).unwrap().unwrap().replace(&jp).is_err());
+    }
+
+    #[test]
+    fn the_type_tree_reads_every_byte_or_fails() {
+        let tree = clip_tree();
+        let c = &clips()[0];
+        let raw = testkit::bundle(std::slice::from_ref(c));
+        let mut b = Bundle::parse(&raw).unwrap();
+        let sf_bytes = b.node_data(0).unwrap().to_vec();
+        let sf = SerializedFile::parse(&sf_bytes).unwrap();
+        let o = sf.objects.iter().find(|o| sf.types[o.type_idx].class_id == AUDIO_CLIP).unwrap();
+        let obj = &sf_bytes[o.start..o.start + o.size];
+        assert!(read_object(&tree, obj).is_ok());
+        assert!(read_object(&tree, &obj[..obj.len() - 1]).is_err()); // short
+        let mut long = obj.to_vec();
+        long.extend([0; 4]);
+        assert!(read_object(&tree, &long).unwrap_err().to_string().contains("type tree read"));
+        assert!(read_object(&[], obj).is_err());
+    }
+
+    #[test]
+    fn serialized_rejects_what_it_cannot_read() {
+        let raw = testkit::bundle(&clips());
+        let mut b = Bundle::parse(&raw).unwrap();
+        let sf = b.node_data(0).unwrap().to_vec();
+        let mut v21 = sf.clone();
+        v21[8..12].copy_from_slice(&21u32.to_be_bytes());
+        assert!(SerializedFile::parse(&v21).is_err());
+        let mut big_endian = sf.clone();
+        big_endian[16] = 1;
+        assert!(SerializedFile::parse(&big_endian).is_err());
+        assert!(SerializedFile::parse(&sf[..sf.len() - 1]).is_err()); // last object past the end
+    }
+
+    #[test]
+    fn an_encrypted_bundle_is_refused() {
+        let mut raw = testkit::bundle(&clips());
+        let flags_at = b"UnityFS\0".len() + 4 + b"5.x.x\0".len() + b"2021.3.0f1\0".len() + 8 + 4 + 4;
+        let flags = u32::from_be_bytes(raw[flags_at..flags_at + 4].try_into().unwrap());
+        raw[flags_at..flags_at + 4].copy_from_slice(&(flags | 0x400).to_be_bytes());
+        assert!(Audio::parse(&raw).err().expect("refused").to_string().contains("encrypted"));
+    }
+}
