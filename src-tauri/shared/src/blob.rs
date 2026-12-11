@@ -16,11 +16,15 @@ pub fn table(r: &mut impl Read) -> Result<Vec<(u64, u64)>> {
     }
     let mut raw = vec![0u8; (hdr_end - 8) as usize];
     r.read_exact(&mut raw)?;
+    let (ends, rest) = raw.as_chunks::<4>();
+    if !rest.is_empty() {
+        bail!("blob header of {} bytes is not a whole number of slot ends", hdr_end);
+    }
     let mut prev = hdr_end;
-    Ok(raw
-        .chunks_exact(4)
-        .map(|c| {
-            let end = u32::from_le_bytes(c.try_into().unwrap()) as u64;
+    Ok(ends
+        .iter()
+        .map(|&c| {
+            let end = u32::from_le_bytes(c) as u64;
             (std::mem::replace(&mut prev, end), end)
         })
         .collect())

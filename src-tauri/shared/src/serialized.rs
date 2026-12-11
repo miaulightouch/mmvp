@@ -57,7 +57,7 @@ fn read_tree(r: &mut Rd) -> Result<Vec<TNode>> {
     let raw = r.take(n * NODE)?;
     let sbuf = r.take(sbuf_len)?;
     let mut out = Vec::with_capacity(n);
-    for c in raw.chunks_exact(NODE) {
+    for c in raw.as_chunks::<NODE>().0 {
         let mut q = Rd::new(c, r.be);
         let _ver = q.u16()?;
         let level = q.u8()?;
