@@ -103,11 +103,12 @@ impl Voices {
         progress: &(dyn Fn(u64, u64) + Sync),
     ) -> Result<()> {
         fs::create_dir_all(&self.cache)?;
-        let missing: HashSet<&str> = need
-            .iter()
-            .map(String::as_str)
-            .filter(|h| !self.path(h).exists())
-            .collect();
+        let mut missing: HashSet<&str> = HashSet::new();
+        for h in need {
+            if !super::install::exists(&self.path(h))? {
+                missing.insert(h);
+            }
+        }
         let packs: Vec<(&String, &Pack)> = self
             .packs
             .packs

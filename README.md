@@ -5,7 +5,7 @@
 Mabinogi Mobile Voice Pack (for TW): replaces the Korean voice-over of the Taiwanese *Mabinogi Mobile* client with the Japanese one.
 
 - Only voices are replaced. No original game file is modified, and you can restore at any time.
-- The first download is about 100 MB; after that only changed voices are downloaded.
+- The first apply downloads the whole Japanese voice set; after that only changed voices are downloaded.
 - You are prompted to re-apply after a game update or a voice update. The program updates itself.
 
 The interface is in English or Traditional Chinese, following the system language; the language button in the top right switches it.
