@@ -17,6 +17,9 @@ pub const PACKS: &str = "packs.json";
 pub const MAX_FILE_SIZE: u64 = 25 << 20;
 
 /// Container paths that are voices: `/voice/` folders, `_vo_NN` / `_voN` lines and `_vox` vocal effects.
+/// INFERRED from the asset paths of the JP and TW clients (docs/research.md); not every path of every
+/// version was listened to, so a voice named another way is left out (TW keeps its own) and a sound
+/// effect that happens to match is replaced.
 pub fn is_voice(path: &str) -> bool {
     let p = path.to_ascii_lowercase();
     p.contains("/voice/") || p.match_indices("_vo").any(|(i, _)| matches!(p.as_bytes().get(i + 3), Some(b'_' | b'x' | b'0'..=b'9')))
@@ -24,6 +27,8 @@ pub fn is_voice(path: &str) -> bool {
 
 /// Below this many bytes per second of `m_Length` a clip is a silent placeholder: JP ships 288-byte,
 /// 1.25 s clips (231 B/s) where it has no recording, real voices start at 1.8 kB/s.
+/// INFERRED from one JP version (63 placeholders): any threshold between 231 and 1.8 k fits it, and a
+/// later version could ship placeholders of another size.
 pub const MIN_BYTES_PER_SEC: f64 = 1000.0;
 
 /// True for a placeholder clip of `bytes` raw audio and `length` seconds; never published.
@@ -44,6 +49,21 @@ mod tests {
         assert!(is_voice("…/monster/x/sfx_x_vox-01.wav"));
         assert!(!is_voice("…/sfx/sfx_volcano_loop.wav"));
         assert!(!is_voice("…/bgm/bgm_sub_quest_luasong.wav"));
+    }
+
+    #[test]
+    fn lookup_prefers_the_same_bundle() {
+        let path = |p: &str, h: &str| (p.to_string(), h.to_string());
+        let m = Manifest {
+            version: VERSION,
+            clips: BTreeMap::new(),
+            default: [path("a.wav", "common"), path("b.wav", "only")].into(),
+            bundles: [("x".to_string(), [path("a.wav", "variant")].into())].into(),
+        };
+        assert_eq!(m.lookup("x", "a.wav"), Some("variant"));
+        assert_eq!(m.lookup("y", "a.wav"), Some("common")); // JP has no bundle "y"
+        assert_eq!(m.lookup("x", "b.wav"), Some("only")); // bundle "x" has no such path
+        assert_eq!(m.lookup("x", "c.wav"), None);
     }
 
     #[test]

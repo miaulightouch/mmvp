@@ -48,7 +48,7 @@ docs/                 technical notes
 ```sh
 npm ci
 npm run dev                  # start the GUI in development mode
-npm test                     # cargo test; set MMVP_TEST_ROOT / MMVP_TEST_SOURCE to run the end-to-end test
+npm test                     # cargo test; the end-to-end test is ignored, see src-tauri/tests/install.rs to run it
 npm run dump -- <jp_root> --date YYYY-MM-DD   # only dump the voice site into work/pages/<date>
 npm run publish:voices       # dump -> compare with the live site -> deploy if changed (reads deploy.local.json; -- --dry-run / --force)
 ```

@@ -1,10 +1,10 @@
 //! JP client -> voice site directory (see mmvp_shared::site).
 use anyhow::{Context, Result};
-use mmvp_shared::audio::Audio;
+use mmvp_shared::audio::{Audio, Voice};
 use mmvp_shared::site::{is_placeholder, Clip, Latest, Manifest, Pack, Packs, LATEST, MANIFEST, MAX_FILE_SIZE, PACKS, VERSION};
 use mmvp_shared::{blob, index, sha1_hex, FAMILIES};
 use rayon::prelude::*;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,11 +12,13 @@ use std::time::Instant;
 
 const HEADERS: &str = include_str!("../site/_headers");
 const LANDING: &str = include_str!("../site/index.html");
+/// The landing page's language rule, shared with the app.
+const LANG_JS: &str = include_str!("../../../src/lang.js");
 /// Cloudflare Pages: files per deployment.
 const MAX_FILES: usize = 20_000;
 
 /// Voices of one blob: references (bundle name, path, sha1) and the first payload per sha1.
-type BlobVoices = (Vec<(String, String, String)>, Vec<(String, Map<String, Value>, Vec<u8>)>);
+type BlobVoices = (Vec<(String, String, String)>, Vec<Voice>);
 
 /// `slots`: the slots the package index references, sorted; the others are leftovers of older
 /// versions of a bundle and must not be dumped.
@@ -120,13 +122,16 @@ pub fn dump(jp_root: &Path, out: &Path, date: &str, repo: Option<&str>) -> Resul
         packs.packs.insert(h.clone(), Pack { bundle: bundle.clone(), size: data.len() as u64, clips });
         pack_data.push((h, data));
     }
-    let files = m.clips.len() + pack_data.len() + 6;
+    let files = m.clips.len() + pack_data.len() + 7;
     if files > MAX_FILES {
         anyhow::bail!("{files} files: Cloudflare Pages allows at most {MAX_FILES} files per deployment");
     }
 
     let site = out.join(date);
-    let _ = fs::remove_dir_all(&site);
+    match fs::remove_dir_all(&site) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e).with_context(|| site.display().to_string()),
+        _ => {}
+    }
     fs::create_dir_all(site.join("clips"))?;
     fs::create_dir_all(site.join("packs"))?;
     let bytes: u64 = payloads.iter().map(|p| p.1.len() as u64).sum();
@@ -149,6 +154,7 @@ pub fn dump(jp_root: &Path, out: &Path, date: &str, repo: Option<&str>) -> Resul
             .replace("{{MB}}", &format!("{:.0}", bytes as f64 / 1_048_576.0))
             .replace("{{ID}}", &latest.manifest_sha1);
         fs::write(site.join("index.html"), html)?;
+        fs::write(site.join("lang.js"), LANG_JS)?;
     }
     eprintln!(
         "{} blobs, {} paths, {} clips ({:.1} MB), {} bundles, {} packs in {:.0}s -> {}\nvoice version {}",

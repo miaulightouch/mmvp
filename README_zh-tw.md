@@ -47,7 +47,7 @@ docs/                 技術筆記
 ```sh
 npm ci
 npm run dev                  # 開發模式啟動 GUI
-npm test                     # cargo test；設 MMVP_TEST_ROOT / MMVP_TEST_SOURCE 可跑端到端測試
+npm test                     # cargo test；端到端測試預設略過，執行方式見 src-tauri/tests/install.rs
 npm run dump -- <jp_root> --date YYYY-MM-DD   # 只 dump 語音站台到 work/pages/<日期>
 npm run publish:voices       # dump → 和線上比對 → 有變動才部署（讀 deploy.local.json，可加 -- --dry-run／--force）
 ```

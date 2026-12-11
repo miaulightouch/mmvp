@@ -11,6 +11,7 @@
 //!  * `9876.blob` / `9877.blob` in a package directory are ours, any other blob is a game file;
 //!  * `<pkg>/index.mmvp.json` records the voice version the index was patched with.
 use super::voices::Voices;
+use crate::i18n::Lang;
 use anyhow::{anyhow, bail, Context, Result};
 use mmvp_shared::index::{self, Key, BLOBS};
 use mmvp_shared::{audio, blob, blob_no, sha1_hex, FAMILIES};
@@ -101,6 +102,8 @@ type Redirects = [[HashMap<Key, Key>; 2]; 2];
 
 pub struct Install {
     pub root: PathBuf,
+    /// the language of its messages
+    lang: Lang,
 }
 
 fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
@@ -123,11 +126,35 @@ fn read_slot(path: &Path, slot: u16) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
-/// Our blobs (9876 / 9877) in a package directory, with their numbers.
-fn our_blobs(dir: &Path) -> Vec<(u16, PathBuf)> {
-    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
-    let ours = |e: &fs::DirEntry| blob_no(&e.file_name().to_string_lossy()).filter(|&b| index::is_ours(b));
-    entries.filter_map(|e| Some((ours(&e)?, e.path()))).collect()
+/// Our blobs (9876 / 9877) in a package directory, with their numbers. A directory that cannot be listed is an
+/// error, not one without our blobs: a blob left behind would never be deleted.
+fn our_blobs(dir: &Path) -> Result<Vec<(u16, PathBuf)>> {
+    let mut out = Vec::new();
+    for e in fs::read_dir(dir).with_context(|| dir.display().to_string())? {
+        let e = e.with_context(|| dir.display().to_string())?;
+        if let Some(b) = blob_no(&e.file_name().to_string_lossy()).filter(|&b| index::is_ours(b)) {
+            out.push((b, e.path()));
+        }
+    }
+    Ok(out)
+}
+
+/// Deletes `path`; one already gone is fine, any other failure is an error.
+pub(crate) fn remove_if_exists(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).with_context(|| path.display().to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// The marker in `dir`: None if there is none; one that cannot be read or parsed is an error, not "unknown voice".
+fn read_marker(dir: &Path) -> Result<Option<Marker>> {
+    let path = dir.join(MARKER);
+    match fs::read(&path) {
+        Ok(b) => Ok(Some(serde_json::from_slice(&b).with_context(|| path.display().to_string())?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| path.display().to_string()),
+    }
 }
 
 /// The blob number a family's live indexes do not use.
@@ -144,25 +171,25 @@ fn rebuild_bundle(p: &Pkg, it: &Item, voices: &Voices) -> Result<Vec<u8>> {
     let raw = read_slot(&blob_path(&p.dir, it.blob), it.slot)?;
     let mut jp = HashMap::new();
     for (path, h) in &it.jp {
-        let fields = voices.fields(h).ok_or_else(|| anyhow!(tr!("the manifest has no entry for {h}", "manifest 缺少 {h}")))?;
+        let fields = voices.fields(h).ok_or_else(|| anyhow!(tr!(voices.lang, "the manifest has no entry for {h}", "manifest 缺少 {h}")))?;
         jp.insert(path.clone(), audio::Replacement { fields, data: voices.clip(h)? });
     }
-    let audio = audio::Audio::parse(&raw)?.ok_or_else(|| anyhow!(tr!("no voices in it (game files changed after the scan?)", "沒有語音（遊戲檔案在掃描後被改動？）")))?;
+    let audio = audio::Audio::parse(&raw)?.ok_or_else(|| anyhow!(tr!(voices.lang, "no voices in it (game files changed after the scan?)", "沒有語音（遊戲檔案在掃描後被改動？）")))?;
     let (bundle, n) = audio.replace(&jp)?;
     if n < it.jp.len() {
-        bail!(tr!("only {n} of {} clips were replaced", "只換了 {n}/{} 段語音", it.jp.len()));
+        bail!(tr!(voices.lang, "only {n} of {} clips were replaced", "只換了 {n}/{} 段語音", it.jp.len()));
     }
     Ok(bundle)
 }
 
 impl Install {
     /// `root` is the folder that holds AssetPackages (…\MabinogiMobile_TW\appdata).
-    pub fn open(root: &Path) -> Result<Install> {
+    pub fn open(root: &Path, lang: Lang) -> Result<Install> {
         let ap = root.join("AssetPackages");
         if !ap.join("index").exists() && !ap.join("index.bak").exists() {
-            bail!(tr!("{} is not a Mabinogi Mobile game folder (AssetPackages\\index not found)", "{} 不是瑪奇 Mobile 的遊戲目錄（找不到 AssetPackages\\index）", root.display()));
+            bail!(tr!(lang, "{} is not a Mabinogi Mobile game folder (AssetPackages\\index not found)", "{} 不是瑪奇 Mobile 的遊戲目錄（找不到 AssetPackages\\index）", root.display()));
         }
-        Ok(Install { root: root.to_path_buf() })
+        Ok(Install { root: root.to_path_buf(), lang })
     }
 
     /// True if this install's game is running: Windows refuses write access to a running exe.
@@ -186,12 +213,12 @@ impl Install {
     fn pkgs(&self) -> Result<Vec<Pkg>> {
         let mut out = Vec::new();
         for (family, member, name, dir) in self.dirs() {
-            let live = fs::read(dir.join("index")).with_context(|| tr!("{name}/index is missing (is the launcher updating?)", "{name}/index 不存在（launcher 正在更新？）"))?;
+            let live = fs::read(dir.join("index")).with_context(|| tr!(self.lang, "{name}/index is missing (is the launcher updating?)", "{name}/index 不存在（launcher 正在更新？）"))?;
             let patched = index::is_patched(&live).with_context(|| format!("{name}/index"))?;
             let orig = if patched {
-                let bak = fs::read(dir.join("index.bak")).with_context(|| tr!("{name}/index.bak is missing; repair the game with the launcher", "{name}/index.bak 不存在，請用 launcher 修復遊戲"))?;
+                let bak = fs::read(dir.join("index.bak")).with_context(|| tr!(self.lang, "{name}/index.bak is missing; repair the game with the launcher", "{name}/index.bak 不存在，請用 launcher 修復遊戲"))?;
                 if index::is_patched(&bak)? {
-                    bail!(tr!("{name}/index.bak is not an original index; repair the game with the launcher", "{name}/index.bak 不是原始檔，請用 launcher 修復遊戲"));
+                    bail!(tr!(self.lang, "{name}/index.bak is not an original index; repair the game with the launcher", "{name}/index.bak 不是原始檔，請用 launcher 修復遊戲"));
                 }
                 bak
             } else {
@@ -207,12 +234,17 @@ impl Install {
         let mut ours = false;
         let mut voices = Vec::new(); // the voice version of each patched package, None if unknown
         for (_, _, _, dir) in self.dirs() {
-            let Ok(live) = fs::read(dir.join("index")) else {
-                st.state = State::Missing;
-                return Ok(st);
+            let path = dir.join("index");
+            let live = match fs::read(&path) {
+                Ok(live) => live,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    st.state = State::Missing;
+                    return Ok(st);
+                }
+                Err(e) => return Err(e).with_context(|| path.display().to_string()),
             };
-            let marker: Option<Marker> = fs::read(dir.join(MARKER)).ok().and_then(|b| serde_json::from_slice(&b).ok());
-            ours |= marker.is_some() || !our_blobs(&dir).is_empty();
+            let marker = read_marker(&dir)?;
+            ours |= marker.is_some() || !our_blobs(&dir)?.is_empty();
             if !index::is_patched(&live)? {
                 continue;
             }
@@ -245,7 +277,11 @@ impl Install {
             let table = blob::table(&mut &data[..]).with_context(|| path.display().to_string())?;
             let mut out = Vec::new();
             for &s in slots {
-                let Some(raw) = table.get(s as usize).and_then(|&(a, z)| data.get(a as usize..z as usize)) else { continue };
+                // The index names it, so the blob must have it: the index and the blob do not belong together
+                // (the launcher is writing one of them).
+                let Some(raw) = table.get(s as usize).and_then(|&(a, z)| data.get(a as usize..z as usize)) else {
+                    bail!(tr!(self.lang, "{}: the index names slot {s}, which the blob does not have (is the launcher updating?)", "{}：index 指向的 slot {s} 不在 blob 裡（launcher 正在更新？）", path.display()));
+                };
                 let Some(mut a) = audio::Audio::parse(raw).with_context(|| format!("{}#{s}", path.display()))? else { continue };
                 let tw = a.hashes()?;
                 let differs = |(p, tw): (String, String)| voices.lookup(&a.name, &p).filter(|jp| *jp != tw).map(|jp| (p, jp.to_string()));
@@ -300,7 +336,7 @@ impl Install {
                 write_atomic(&p.dir.join("index"), new)?;
             }
             if *changed == 0 {
-                let _ = fs::remove_file(p.dir.join(MARKER));
+                remove_if_exists(&p.dir.join(MARKER))?;
                 continue;
             }
             let latest = &voices.latest;
@@ -308,7 +344,7 @@ impl Install {
             write_atomic(&p.dir.join(MARKER), &serde_json::to_vec_pretty(&m)?)?;
         }
         for (p, items) in pkgs.iter().zip(items) {
-            for (no, path) in our_blobs(&p.dir) {
+            for (no, path) in our_blobs(&p.dir)? {
                 if items.is_empty() || no != number[p.family] {
                     fs::remove_file(&path).with_context(|| path.display().to_string())?;
                 }
@@ -319,33 +355,165 @@ impl Install {
 
     pub fn apply(&self, voices: &Voices, progress: Progress) -> Result<Applied> {
         if self.game_running() {
-            bail!(tr!("Close the game first", "請先關閉遊戲"));
+            bail!(tr!(self.lang, "Close the game first", "請先關閉遊戲"));
         }
         let pkgs = self.pkgs()?;
         let items = self.plan(&pkgs, voices, progress)?;
         let need: HashSet<String> = items.iter().flatten().flat_map(|i| i.jp.iter().map(|(_, h)| h.clone())).collect();
         voices.fetch(&need, &|d, t| progress(Step::Download, d, t))?;
+        // Before any game file changes: a cache that cannot be cleaned stops the apply instead of failing after it.
+        voices.prune_cache()?;
         let number = [spare_blob(&pkgs, 0)?, spare_blob(&pkgs, 1)?];
         let redirects = self.rebuild(&pkgs, &items, number, voices, progress)?;
         progress(Step::Commit, 0, 1);
         self.commit(&pkgs, &items, number, &redirects, voices)?;
-        voices.prune_cache();
         Ok(Applied { bundles: items.iter().map(Vec::len).sum(), clips: need.len() })
     }
 
     pub fn restore(&self) -> Result<()> {
         if self.game_running() {
-            bail!(tr!("Close the game first", "請先關閉遊戲"));
+            bail!(tr!(self.lang, "Close the game first", "請先關閉遊戲"));
         }
         for p in self.pkgs()? {
             if p.patched {
                 write_atomic(&p.dir.join("index"), &p.orig)?;
             }
-            for (_, path) in our_blobs(&p.dir) {
+            for (_, path) in our_blobs(&p.dir)? {
                 fs::remove_file(&path).with_context(|| path.display().to_string())?;
             }
-            let _ = fs::remove_file(p.dir.join(MARKER));
+            remove_if_exists(&p.dir.join(MARKER))?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mmvp_shared::index::INDEX_MAGIC;
+    use mmvp_shared::site::{Latest, Manifest, Packs, LATEST, MANIFEST, PACKS, VERSION};
+
+    /// A fresh directory under this build's OUT_DIR, not the system temp dir.
+    fn dir(name: &str) -> PathBuf {
+        let d = Path::new(env!("OUT_DIR")).join("tests").join(name);
+        if d.exists() {
+            fs::remove_dir_all(&d).unwrap();
+        }
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A voice site with no clips, read from a local directory.
+    fn no_voices(root: &Path) -> Voices {
+        let site = root.join("site");
+        fs::create_dir_all(&site).unwrap();
+        let manifest = Manifest { version: VERSION, clips: Default::default(), default: Default::default(), bundles: Default::default() };
+        let raw = serde_json::to_vec(&manifest).unwrap();
+        let sha1 = sha1_hex(&raw);
+        let latest = Latest { version: VERSION, date: "2026-01-01".into(), manifest_sha1: sha1.clone(), clips: 0, bytes: 0 };
+        fs::write(site.join(MANIFEST), raw).unwrap();
+        fs::write(site.join(LATEST), serde_json::to_vec(&latest).unwrap()).unwrap();
+        fs::write(site.join(PACKS), serde_json::to_vec(&Packs { manifest_sha1: sha1, packs: Default::default() }).unwrap()).unwrap();
+        Voices::open(super::super::Source::new(&site.display().to_string()), &root.join("cache"), Lang::default()).unwrap()
+    }
+
+    /// An index whose main table names (blob, slot) and nothing else.
+    fn index_naming(blob: u16, slot: u16) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend(INDEX_MAGIC.to_le_bytes());
+        b.extend(1u32.to_le_bytes());
+        b.extend(blob.to_le_bytes());
+        b.extend(slot.to_le_bytes());
+        b.extend(0u32.to_le_bytes()); // no dependencies
+        b.extend(1u32.to_le_bytes()); // trailing section starts with N
+        b.extend([0u8; 4]);
+        b
+    }
+
+    #[test]
+    fn only_a_missing_file_is_forgiven() {
+        let d = dir("remove");
+        remove_if_exists(&d.join("none")).unwrap();
+        fs::write(d.join("f"), b"x").unwrap();
+        remove_if_exists(&d.join("f")).unwrap();
+        assert!(!d.join("f").exists());
+        fs::create_dir(d.join("sub")).unwrap();
+        assert!(remove_if_exists(&d.join("sub")).is_err()); // not a file: the failure is returned
+    }
+
+    #[test]
+    fn a_marker_that_cannot_be_parsed_is_an_error() {
+        let d = dir("marker");
+        assert!(read_marker(&d).unwrap().is_none());
+        fs::write(d.join(MARKER), b"{").unwrap();
+        assert!(read_marker(&d).is_err());
+        let m = Marker { voice_id: "a".into(), voice_date: "b".into(), index_sha1: "c".into() };
+        fs::write(d.join(MARKER), serde_json::to_vec(&m).unwrap()).unwrap();
+        assert_eq!(read_marker(&d).unwrap().unwrap().voice_id, "a");
+    }
+
+    #[test]
+    fn our_blobs_of_an_unlistable_dir_is_an_error() {
+        let d = dir("ours");
+        assert!(our_blobs(&d.join("none")).is_err());
+        for f in ["0001.blob", "9876.blob", "9877.blob", "index"] {
+            fs::write(d.join(f), b"").unwrap();
+        }
+        let mut found: Vec<u16> = our_blobs(&d).unwrap().into_iter().map(|(b, _)| b).collect();
+        found.sort();
+        assert_eq!(found, [9876, 9877]);
+    }
+
+    #[test]
+    fn status_says_missing_only_for_a_missing_index() {
+        let root = dir("status");
+        let ap = root.join("AssetPackages");
+        fs::create_dir_all(&ap).unwrap();
+        fs::write(ap.join("index.bak"), b"").unwrap();
+        let install = Install::open(&root, Lang::default()).unwrap();
+        assert!(matches!(install.status().unwrap().state, State::Missing));
+        fs::create_dir(ap.join("index")).unwrap(); // exists but cannot be read as a file
+        assert!(install.status().is_err());
+    }
+
+    #[test]
+    fn status_fails_on_a_broken_marker() {
+        let root = dir("status-marker");
+        let ap = root.join("AssetPackages");
+        fs::create_dir_all(&ap).unwrap();
+        fs::write(ap.join("index"), index_naming(1, 0)).unwrap();
+        fs::write(ap.join(MARKER), b"not json").unwrap();
+        let install = Install::open(&root, Lang::default()).unwrap();
+        assert!(install.status().is_err());
+        fs::remove_file(ap.join(MARKER)).unwrap();
+        assert!(matches!(install.status().unwrap().state, State::Original));
+    }
+
+    #[test]
+    fn a_slot_the_blob_lacks_stops_the_plan() {
+        let root = dir("plan");
+        let ap = root.join("AssetPackages");
+        fs::create_dir_all(&ap).unwrap();
+        let mut w = blob::Writer::create(blob_path(&ap, 1), 2).unwrap();
+        w.append(b"a").unwrap();
+        w.append(b"b").unwrap();
+        w.finish().unwrap();
+        let orig = index_naming(1, 5); // the blob has slots 0 and 1 only
+        fs::write(ap.join("index"), &orig).unwrap();
+        let pkg = Pkg { name: "AssetPackages", family: 0, member: 0, dir: ap, live: orig.clone(), orig, patched: false };
+        let install = Install::open(&root, Lang::default()).unwrap();
+        let e = install.plan(&[pkg], &no_voices(&root), &|_, _, _| {}).err().expect("slot 5 is not in the blob");
+        assert!(format!("{e:#}").contains("slot 5"), "{e:#}");
+    }
+
+    #[test]
+    fn no_cache_yet_is_nothing_to_prune() {
+        let root = dir("prune");
+        let voices = no_voices(&root);
+        voices.prune_cache().unwrap();
+        fs::create_dir_all(root.join("cache").join("clips")).unwrap();
+        fs::write(root.join("cache").join("clips").join("old"), b"x").unwrap();
+        voices.prune_cache().unwrap();
+        assert!(!root.join("cache").join("clips").join("old").exists());
     }
 }

@@ -123,6 +123,8 @@ window.addEventListener("focus", () => { if (!busy) refresh(); });
 // the backend needs the language before it produces any message
 invoke("set_lang", { zh: LANG === "zh" }).then(refresh).then(async () => {
   try { voices = await invoke("voices"); } catch (e) { log(String(e), "err"); }
-  try { update = await invoke("app_update"); } catch { /* no update source in local builds */ }
+  // local builds have no update source: that error is shown too, so a release build missing it is noticed
+  try { update = await invoke("app_update"); } catch (e) { log(String(e), "err"); }
+  try { await invoke("cleanup_update"); } catch (e) { log(String(e), "err"); }
   render();
 });

@@ -67,8 +67,8 @@ const TEXTS = {
   },
 };
 
-// the language button's choice if there is one, else the system language
-const LANG = localStorage.getItem("lang") ?? (navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en");
+// the language button's choice if there is one, else the system language (lang.js)
+const LANG = isZh() ? "zh" : "en";
 const T = TEXTS[LANG];
 const OTHER = LANG === "zh" ? "en" : "zh";
 

@@ -35,6 +35,9 @@ pub struct Audio<'a> {
     clips: Vec<Clip>,
 }
 
+/// One voice clip for the voice site: (container path, AudioClip format fields, raw audio).
+pub type Voice = (String, Map<String, Value>, Vec<u8>);
+
 /// JP replacement for one clip: AudioClip fields to overwrite and the raw audio.
 pub struct Replacement<'a> {
     pub fields: &'a Map<String, Value>,
@@ -118,7 +121,7 @@ impl<'a> Audio<'a> {
 
     /// Voice clips for the voice site: (container path, AudioClip format fields, raw audio), in object
     /// order; clips without a container path or outside the voice filter are left out.
-    pub fn voices(&mut self) -> Result<Vec<(String, Map<String, Value>, Vec<u8>)>> {
+    pub fn voices(&mut self) -> Result<Vec<Voice>> {
         let mut out = Vec::new();
         for i in 0..self.clips.len() {
             let Some(path) = self.clips[i].path.clone().filter(|p| crate::site::is_voice(p)) else { continue };
