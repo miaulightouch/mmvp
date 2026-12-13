@@ -4,7 +4,7 @@ How a module of mmvp is rebuilt from a spec (ADR 0002 and ADR 0007 of mmk-core; 
 
 ## The oracle
 
-- The old implementation is commit `5d4a4d79ed78c683b9f940c007b0aeefbac52f42` (main when the rebuild began). The tag `oracle-v0` is to name it; it could not be pushed from the cloud session (mmvp#27), so until the tag exists the commit hash is the baseline, as in mmk-core. The baseline is fixed (RULE-0014) and never moved.
+- The old implementation is the tag `oracle-v0` = commit `5d4a4d79ed78c683b9f940c007b0aeefbac52f42` (main when the rebuild began). The baseline is fixed (RULE-0014) and never moved. The `oracle_v0` files name the commit in their header.
 - mmvp does not go through `mmk.v1` (nothing in the repository refers to it), so a module's boundary is its own input and output: bytes in / bytes out, or files in / files out.
 
 ## A module's work

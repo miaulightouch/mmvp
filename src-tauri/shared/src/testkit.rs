@@ -16,7 +16,7 @@
 const ALIGN_META: u32 = 0x4000;
 
 /// One type-tree node: (level, type, name, byte size, meta flags).
-type N = (u8, &'static str, &'static str, i32, u32);
+pub(crate) type N = (u8, &'static str, &'static str, i32, u32);
 
 /// The nodes of a string field `name` at `level`.
 fn string(level: u8, name: &'static str, align: u32) -> Vec<N> {
@@ -48,7 +48,7 @@ fn asset_info(level: u8, name: &'static str) -> Vec<N> {
     t
 }
 
-fn audio_clip_tree() -> Vec<N> {
+pub(crate) fn audio_clip_tree() -> Vec<N> {
     let mut t = vec![(0, "AudioClip", "Base", -1, 0)];
     t.extend(string(1, "m_Name", 0));
     t.extend([
@@ -74,7 +74,7 @@ fn audio_clip_tree() -> Vec<N> {
     t
 }
 
-fn asset_bundle_tree() -> Vec<N> {
+pub(crate) fn asset_bundle_tree() -> Vec<N> {
     let mut t = vec![(0, "AssetBundle", "Base", -1, 0)];
     t.extend(string(1, "m_Name", 0));
     t.extend([
