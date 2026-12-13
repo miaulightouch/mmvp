@@ -149,6 +149,7 @@ fn ty() -> impl Strategy<Value = TypeSpec> {
             Just(114),
             Just(-1),
             Just(-2),
+            Just(0),
             0i32..300,
             any::<i32>()
         ],

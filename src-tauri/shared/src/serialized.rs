@@ -420,14 +420,17 @@ mod tests {
         let mut neg_noscript = plain_type(-2, vec![("Y", "Base", 0, -1, 0)]);
         neg_noscript.script_idx = -1;
         neg_noscript.deps = 2;
+        let mut zero = plain_type(0, vec![("W", "Base", 0, -1, 0)]);
+        zero.script_idx = 0;
         let after = plain_type(1, vec![("Z", "Base", 0, -1, 0)]);
-        let f = build(&[t114, neg, neg_noscript, after], &[], 0, 0);
+        let f = build(&[t114, neg, neg_noscript, zero, after], &[], 0, 0);
         let sf = SerializedFile::parse(&f).unwrap();
-        assert_eq!(sf.types.len(), 4);
+        assert_eq!(sf.types.len(), 5);
         assert_eq!(sf.types[0].class_id, 114);
         assert_eq!(sf.types[1].class_id, -1);
         assert_eq!(sf.types[2].class_id, -2);
-        assert_eq!(sf.types[3].tree[0].ty, "Z");
+        assert_eq!(sf.types[3].class_id, 0, "class 0 carries no script id");
+        assert_eq!(sf.types[4].tree[0].ty, "Z");
     }
 
     #[test]

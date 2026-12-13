@@ -661,6 +661,10 @@ mod tests {
         let d = 3i32.to_le_bytes();
         let v = read_object(&t, &d).unwrap();
         assert_eq!(v.arr().unwrap().len(), 3);
+        // The limit is the data size (4 bytes here): equal is fine, one more is not.
+        let v = read_object(&t, &4i32.to_le_bytes()).unwrap();
+        assert_eq!(v.arr().unwrap().len(), 4);
+        assert!(read_object(&t, &5i32.to_le_bytes()).is_err());
     }
 
     #[test]
