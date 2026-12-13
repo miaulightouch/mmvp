@@ -12,7 +12,7 @@ The interface is in English or Traditional Chinese, following the system languag
 
 ## Install
 
-1. Download `mmvp.exe` from [Releases](https://github.com/miaulightouch/mmvp/releases/latest), put it in a writable folder and run it (no installer).
+1. Download `mmvp.exe` from [Releases](https://github.com/mmk-project/mmvp/releases/latest), put it in a writable folder and run it (no installer).
 2. Close the game, check the game folder, then press **Apply JP voices**.
 3. To go back to the original voices, press **Restore original voices**.
 

@@ -11,7 +11,7 @@ Mabinogi Mobile Voice Pack (for TW)：把台版《瑪奇 Mobile》的韓語配�
 
 ## 安裝
 
-1. 從 [Releases](https://github.com/miaulightouch/mmvp/releases/latest) 下載 `mmvp.exe`，放在可寫入的資料夾直接執行（免安裝）。
+1. 從 [Releases](https://github.com/mmk-project/mmvp/releases/latest) 下載 `mmvp.exe`，放在可寫入的資料夾直接執行（免安裝）。
 2. 關閉遊戲，確認遊戲目錄後按「套用日文語音」。
 3. 要恢復原版，按「還原原版語音」。
 

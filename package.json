@@ -1,7 +1,7 @@
 {
   "name": "mmvp",
   "private": true,
-  "repository": "github:miaulightouch/mmvp",
+  "repository": "github:mmk-project/mmvp",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
