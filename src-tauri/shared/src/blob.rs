@@ -49,8 +49,8 @@ pub fn table(r: &mut impl Read) -> Result<Vec<(u64, u64)>> {
     }
     let mut start = hdr_end;
     let mut out = Vec::with_capacity(rest.len() / 4);
-    for group in rest.chunks_exact(4) {
-        let end = u64::from(u32::from_le_bytes([group[0], group[1], group[2], group[3]]));
+    for group in rest.as_chunks::<4>().0 {
+        let end = u64::from(u32::from_le_bytes(*group));
         out.push((start, end));
         start = end;
     }
