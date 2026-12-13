@@ -10,6 +10,8 @@ pub mod site;
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;
 mod typetree;
+#[cfg(test)]
+mod unity_oracle_v0;
 mod unityfs;
 
 pub fn sha1_hex(b: &[u8]) -> String {
