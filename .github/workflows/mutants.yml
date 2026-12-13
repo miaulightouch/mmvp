@@ -43,7 +43,9 @@ jobs:
         # cargo-mutants reads --file relative to src-tauri (checked: `src-tauri/shared/src/site.rs` matches nothing,
         # `shared/src/site.rs` does), so the repository-root path loses its prefix; $TESTS is split into words on
         # purpose (they are cargo test's arguments).
-        run: cargo mutants --package "$PACKAGE" --file "${FILE#src-tauri/}" --timeout 240 --jobs 2 --output "$RUNNER_TEMP/mutants" -- $TESTS
+        run: |
+          # exit 2 = some mutants were missed, 3 = some timed out: a report (below), not a failed run; 1 and 4 (usage, a baseline that fails) fail it
+          cargo mutants --package "$PACKAGE" --file "${FILE#src-tauri/}" --timeout 240 --jobs 2 --output "$RUNNER_TEMP/mutants" -- $TESTS || { code=$?; [ $code -eq 2 ] || [ $code -eq 3 ]; }
       - name: Missed mutants
         if: always()
         run: |
