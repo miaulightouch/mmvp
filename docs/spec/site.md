@@ -55,6 +55,8 @@ struct Clip { size: u64, fields: Map<String, Value> }
 
 Derives: `Serialize`, `Deserialize`, and no others. Fields `pub`. `fields` is the AudioClip format fields (`m_Length`,
 `m_Channels`, …) in field order: a `serde_json::Map<String, Value>`, which keeps the order of its members.
+JSON: `{"size":N,"fields":{…}}`; the format fields are a nested object, not flattened into the clip (added after the blind
+implementation had to guess this; the diff tests confirm it).
 
 ## S6. `Manifest` [source]
 
