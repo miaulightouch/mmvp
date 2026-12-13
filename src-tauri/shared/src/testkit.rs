@@ -8,6 +8,10 @@
 //! node flags 4 (serialized) and 0 (resource), `m_Source` = `archive:/<CAB>/<CAB>.resource`, clips
 //! 32-byte aligned, every container `m_FileID` 0, and the AudioClip / AssetBundle type trees below
 //! (one tree of each per client). No game data is in this public repository.
+//!
+//! Also the package files around the bundles (`.blob`, `index`) and a whole client folder of them
+//! ([`write_client`]), and the one place the exploring tests read their seed ([`explore`]). Built with
+//! `cfg(test)` here and, for the tests of the other crates, with the `testkit` feature.
 
 const ALIGN_META: u32 = 0x4000;
 
@@ -348,4 +352,208 @@ fn game_layout(nodes: &[(u32, &str, &[u8])]) -> Vec<u8> {
 pub fn bundle_without_audio() -> Vec<u8> {
     let sf = serialized(&[(142, asset_bundle_tree())], &[(1, 0, asset_bundle(&[]))]);
     game_layout(&[(4, CAB, &sf)])
+}
+
+/// A location in an index: (blob number with the Starter flag, slot).
+pub type Loc = (u16, u16);
+
+/// A `.blob` file: the header (magic, end of header, the end offset of every slot) and the bundles one
+/// after the other. The same bytes as `blob::Writer` writes (the self-test below compares them).
+pub fn blob(bundles: &[&[u8]]) -> Vec<u8> {
+    let hdr_end = 8 + 4 * bundles.len() as u32;
+    let mut out = Vec::new();
+    out.extend(crate::blob::MAGIC.to_le_bytes());
+    out.extend(hdr_end.to_le_bytes());
+    let mut end = hdr_end;
+    for b in bundles {
+        end += b.len() as u32;
+        out.extend(end.to_le_bytes());
+    }
+    bundles.iter().for_each(|b| out.extend(*b));
+    out
+}
+
+/// A package `index`: the asset entries' locations, then the dependency groups (a location and the
+/// locations it depends on), then the entry count again and four bytes per entry. 「推論」: what the
+/// trailer holds is unknown; the reader (`index::locations`) checks only the count.
+pub fn index(entries: &[Loc], deps: &[(Loc, Vec<Loc>)]) -> Vec<u8> {
+    let loc = |out: &mut Vec<u8>, (b, s): Loc| {
+        out.extend(b.to_le_bytes());
+        out.extend(s.to_le_bytes());
+    };
+    let mut out = Vec::new();
+    out.extend(crate::index::INDEX_MAGIC.to_le_bytes());
+    out.extend((entries.len() as u32).to_le_bytes());
+    entries.iter().for_each(|&l| loc(&mut out, l));
+    out.extend((deps.len() as u32).to_le_bytes());
+    for (l, on) in deps {
+        loc(&mut out, *l);
+        out.extend((on.len() as u32).to_le_bytes());
+        on.iter().for_each(|&d| loc(&mut out, d));
+    }
+    out.extend((entries.len() as u32).to_le_bytes());
+    out.extend(vec![0u8; 4 * entries.len()]);
+    out
+}
+
+/// One package folder of a client: its path under the client root (one of `FAMILIES`), the blobs in it
+/// (number, bundles by slot), and its `index`.
+pub struct Package<'a> {
+    pub dir: &'a str,
+    pub blobs: Vec<(u16, Vec<Vec<u8>>)>,
+    pub index: Vec<u8>,
+}
+
+/// Write the package folders of a client under `root`: `<dir>/<NNNN>.blob` and `<dir>/index`. Nothing is
+/// written for the game's executable; the folder is a client that has never run.
+pub fn write_client(root: &std::path::Path, packages: &[Package]) -> std::io::Result<()> {
+    for p in packages {
+        let dir = root.join(p.dir);
+        std::fs::create_dir_all(&dir)?;
+        for (n, bundles) in &p.blobs {
+            let refs: Vec<&[u8]> = bundles.iter().map(|b| b.as_slice()).collect();
+            std::fs::write(dir.join(format!("{n:04}.blob")), blob(&refs))?;
+        }
+        std::fs::write(dir.join("index"), &p.index)?;
+    }
+    Ok(())
+}
+
+/// How many cases and which seed an exploring test uses. The pull request's run: the fixed `cases` and
+/// `seed` (the same every run). The daily run sets `MMVP_EXPLORE_SEED` (and `MMVP_EXPLORE_CASES`): the
+/// run's own seed and `explore_cases`, printed once so that a failure can be run again with it.
+/// -> (cases, seed)
+pub fn explore(cases: u32, seed: u64, explore_cases: u32) -> (u32, u64) {
+    let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<u64>().ok());
+    match env("MMVP_EXPLORE_SEED") {
+        Some(s) => {
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| println!("exploring with MMVP_EXPLORE_SEED={s}"));
+            (
+                env("MMVP_EXPLORE_CASES").map_or(explore_cases, |c| c as u32),
+                s,
+            )
+        }
+        None => (cases, seed),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{audio::Audio, blob as blob_file, index as index_file};
+    use proptest::prelude::*;
+    use std::collections::HashSet;
+
+    fn clips() -> Vec<ClipSpec> {
+        vec![ClipSpec {
+            path_id: 2,
+            path: Some("assets/x/voice/a_vo_01"),
+            frequency: 44100,
+            length: 1.0,
+            data: vec![7; 64],
+        }]
+    }
+
+    fn config() -> ProptestConfig {
+        let (cases, seed) = explore(256, 0x6d6d_7670, 20_000);
+        ProptestConfig {
+            cases,
+            failure_persistence: None,
+            rng_seed: proptest::test_runner::RngSeed::Fixed(seed),
+            ..ProptestConfig::default()
+        }
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        /// `blob()` is what `blob::Writer` writes, and `blob::table` reads its slots back.
+        #[test]
+        fn the_blob_builder_matches_the_writer(
+            bundles in proptest::collection::vec(proptest::collection::vec(any::<u8>(), 0..40), 0..6)
+        ) {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/testkit-tests/blob");
+            std::fs::create_dir_all(&path).unwrap();
+            let path = path.join("1.blob");
+            let mut w = blob_file::Writer::create(path.clone(), bundles.len()).unwrap();
+            for b in &bundles {
+                w.append(b).unwrap();
+            }
+            w.finish().unwrap();
+            let refs: Vec<&[u8]> = bundles.iter().map(|b| b.as_slice()).collect();
+            let built = blob(&refs);
+            prop_assert_eq!(&std::fs::read(&path).unwrap(), &built);
+            let table = blob_file::table(&mut &built[..]).unwrap();
+            prop_assert_eq!(table.len(), bundles.len());
+            for ((start, end), b) in table.iter().zip(&bundles) {
+                prop_assert_eq!(&built[*start as usize..*end as usize], b.as_slice());
+            }
+        }
+
+        /// `index()` is read by `index::slots` (masking the flag) and `index::redirect_blobs`.
+        #[test]
+        fn the_index_builder_is_read_back(
+            entries in proptest::collection::vec((0u16..0xFFFF, any::<u16>()), 0..8),
+            deps in proptest::collection::vec(
+                ((0u16..0xFFFF, any::<u16>()), proptest::collection::vec((0u16..0xFFFF, any::<u16>()), 0..4)),
+                0..4
+            ),
+        ) {
+            let idx = index(&entries, &deps);
+            let want: HashSet<index_file::Key> =
+                entries.iter().map(|&(b, s)| (b & index_file::MASK, s)).collect();
+            prop_assert_eq!(index_file::slots(&idx).unwrap(), want);
+            let ours: HashSet<u16> = entries
+                .iter()
+                .chain(deps.iter().flat_map(|(l, on)| std::iter::once(l).chain(on)))
+                .map(|&(b, _)| b & index_file::MASK)
+                .filter(|&b| index_file::is_ours(b))
+                .collect();
+            prop_assert_eq!(index_file::redirect_blobs(&idx).unwrap(), ours);
+        }
+    }
+
+    /// A client folder written by `write_client`: the index names the slots, the blob holds a bundle the
+    /// AudioClip reader finds its clip in.
+    #[test]
+    fn a_written_client_is_read_by_the_old_code() {
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/testkit-tests/client");
+        let _ = std::fs::remove_dir_all(&root);
+        let bundle = bundle(&clips());
+        write_client(
+            &root,
+            &[Package {
+                dir: crate::FAMILIES[0][0],
+                blobs: vec![(3, vec![bundle.clone(), bundle_without_audio()])],
+                index: index(&[(3, 0), (3, 1)], &[((3, 1), vec![(3, 0)])]),
+            }],
+        )
+        .unwrap();
+        let dir = root.join(crate::FAMILIES[0][0]);
+        let idx = std::fs::read(dir.join("index")).unwrap();
+        assert_eq!(
+            index_file::slots(&idx).unwrap(),
+            [(3, 0), (3, 1)].into_iter().collect()
+        );
+        let raw = std::fs::read(dir.join("0003.blob")).unwrap();
+        let table = blob_file::table(&mut &raw[..]).unwrap();
+        let (start, end) = table[0];
+        let mut audio = Audio::parse(&raw[start as usize..end as usize])
+            .unwrap()
+            .unwrap();
+        assert_eq!(audio.voices().unwrap().len(), 1);
+        let (start, end) = table[1];
+        assert!(Audio::parse(&raw[start as usize..end as usize])
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn explore_is_fixed_without_the_environment() {
+        if std::env::var_os("MMVP_EXPLORE_SEED").is_none() {
+            assert_eq!(explore(256, 5, 9), (256, 5));
+        }
+    }
 }

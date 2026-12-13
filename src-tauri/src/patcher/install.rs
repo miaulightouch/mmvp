@@ -784,4 +784,23 @@ mod tests {
         fs::remove_dir_all(root.join("cache").join("clips")).unwrap();
         assert!(voices.fetch(&need, &|_, _| {}).is_err());
     }
+
+    /// The harness's synthetic client (`mmvp_shared::testkit`) is a game folder `Install` opens, and an
+    /// original one. This is the check that the fixture is a client the installer can read.
+    #[test]
+    fn a_synthetic_client_is_an_original_install() {
+        use mmvp_shared::testkit::{self, Package};
+        let root = dir("synthetic-client");
+        testkit::write_client(
+            &root,
+            &[Package {
+                dir: FAMILIES[0][0],
+                blobs: vec![(1, vec![testkit::bundle_without_audio()])],
+                index: testkit::index(&[(1, 0)], &[]),
+            }],
+        )
+        .unwrap();
+        let install = Install::open(&root, Lang::default()).unwrap();
+        assert!(matches!(install.status().unwrap().state, State::Original));
+    }
 }

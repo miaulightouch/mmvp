@@ -290,4 +290,33 @@ mod tests {
         let site = dump(&jp, &d.join("out"), "2026-01-01", None).unwrap();
         assert!(site.join(LATEST).try_exists().unwrap());
     }
+
+    /// The harness's synthetic client (`mmvp_shared::testkit`) goes through the real dump: one voice bundle in,
+    /// one clip out. This is the check that the fixture is a client the dumper can read.
+    #[test]
+    fn a_synthetic_client_is_dumped() {
+        use mmvp_shared::testkit::{self, ClipSpec, Package};
+        let d = dir("synthetic");
+        let jp = d.join("jp");
+        let bundle = testkit::bundle(&[ClipSpec {
+            path_id: 2,
+            path: Some("assets/x/voice/a_vo_01"),
+            frequency: 44100,
+            length: 1.0,
+            data: vec![9; 4000],
+        }]);
+        testkit::write_client(
+            &jp,
+            &[Package {
+                dir: FAMILIES[0][0],
+                blobs: vec![(1, vec![bundle])],
+                index: testkit::index(&[(1, 0)], &[]),
+            }],
+        )
+        .unwrap();
+        let site = dump(&jp, &d.join("out"), "2026-01-01", None).unwrap();
+        let manifest: Manifest =
+            serde_json::from_slice(&fs::read(site.join(MANIFEST)).unwrap()).unwrap();
+        assert_eq!(manifest.clips.len(), 1);
+    }
 }

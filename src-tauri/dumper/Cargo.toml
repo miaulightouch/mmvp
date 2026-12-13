@@ -14,3 +14,7 @@ mmvp-shared.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+mmvp-shared = { workspace = true, features = ["testkit"] }
+proptest.workspace = true
