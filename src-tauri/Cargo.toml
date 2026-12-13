@@ -24,6 +24,10 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 ureq = "2"
 
+[dev-dependencies]
+mmvp-shared = { workspace = true, features = ["testkit"] }
+proptest.workspace = true
+
 [workspace]
 resolver = "2"
 members = [".", "shared", "dumper"]
@@ -39,6 +43,8 @@ anyhow = "1"
 rayon = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+# Tests only (the rebuilt modules, docs/spec/README.md): random input against the old implementation.
+proptest = "1"
 
 [profile.release]
 opt-level = 3

@@ -1,4 +1,6 @@
 # Formatting (rustfmt defaults), tests (Rust and the front end's language rule) and clippy on every push to main and every pull request (release.yml only runs on tags).
+# Once a day the same tests run on main with a seed of the run's own (the exploring tests of the rebuilt modules, docs/spec/README.md); a failure there opens a
+# `main-red` issue.
 # The end-to-end test in src-tauri/tests/install.rs needs a copied game install, so it shows as
 # ignored here; run it locally as its header says.
 name: ci
@@ -9,6 +11,8 @@ on:
   pull_request:
     # Only the events that change the code under test; a title, label or draft change runs gate.yml instead.
     types: [opened, synchronize, reopened, ready_for_review]
+  schedule:
+    - cron: '41 3 * * *'
 
 permissions:
   contents: read
@@ -35,14 +39,36 @@ jobs:
         with:
           workspaces: src-tauri
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # The pull request's run has the fixed seeds and case counts of the tests; the daily run (the only run of main
+      # besides a push) has the run id as seed, printed by the test that reads it (`testkit::explore`), so that a failure
+      # can be run again with MMVP_EXPLORE_SEED=<that number>.
       - run: cargo test --workspace
+        env:
+          MMVP_EXPLORE_SEED: ${{ github.event_name == 'schedule' && github.run_id || '' }}
+          # Show the seed line of a passing run too.
+          RUST_TEST_NOCAPTURE: ${{ github.event_name == 'schedule' && '1' || '' }}
 
   # The tests' result: a required check (RULE-0011/0017). The merge gate (draft, hold, title) is gate.yml's `merge-gate`.
   ci-ok:
     needs: [check]
     if: always()
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
     steps:
+      # The daily run is the only scheduled run of main: when it fails, main is red, and an issue is how RULE-0013's
+      # watcher sees it (as in mmk-core, ADR 0006).
+      - name: Main is red (daily run)
+        if: always() && github.event_name == 'schedule' && contains(needs.*.result, 'failure')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh label create main-red --color b60205 --description "The daily run of main failed" 2>/dev/null || true
+          open=$(gh issue list --label main-red --state open --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then echo "issue #$open is open already"; exit 0; fi
+          gh issue create --label main-red --title "main is red: the daily run failed ($(date -u +%F))" \
+            --body "The daily run of main failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Fix main, then close this issue (RULE-0013, ADR 0006)."
       - run: |
           echo '${{ toJSON(needs) }}'
           [ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}" = false ]

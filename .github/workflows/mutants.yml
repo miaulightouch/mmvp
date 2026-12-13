@@ -1,0 +1,56 @@
+name: Mutants
+
+# Mutation testing of one rebuilt module (ADR 0006, RULE-0011): run by hand, once per module when its spec is complete.
+# Not a gate. Each mutant is a one-line change of the file; one that no test of the module notices is listed as MISSED.
+# The result goes into the module's issue. On GitHub's runner, not a self-hosted one: this repository is public.
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: "The crate of the file: mmvp-shared, mmvp or mmvp-dumper"
+        required: true
+      file:
+        description: "The module's source file, from the repository root (e.g. src-tauri/shared/src/audio.rs)"
+        required: true
+      tests:
+        description: "Arguments for `cargo test` after `--`, naming the module's tests (e.g. `--lib audio::`)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  mutants:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash
+        working-directory: src-tauri
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: cargo-mutants
+        run: command -v cargo-mutants || cargo install --locked cargo-mutants
+      - name: Mutate
+        env:
+          PACKAGE: ${{ inputs.package }}
+          FILE: ${{ inputs.file }}
+          TESTS: ${{ inputs.tests }}
+        # cargo-mutants reads --file relative to src-tauri (checked: `src-tauri/shared/src/site.rs` matches nothing,
+        # `shared/src/site.rs` does), so the repository-root path loses its prefix; $TESTS is split into words on
+        # purpose (they are cargo test's arguments).
+        run: cargo mutants --package "$PACKAGE" --file "${FILE#src-tauri/}" --timeout 240 --jobs 2 --output "$RUNNER_TEMP/mutants" -- $TESTS
+      - name: Missed mutants
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP"/mutants/mutants.out/missed.txt || true
+          echo "caught: $(wc -l < "$RUNNER_TEMP"/mutants/mutants.out/caught.txt)" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutants-${{ github.run_id }}
+          path: ${{ runner.temp }}/mutants/mutants.out

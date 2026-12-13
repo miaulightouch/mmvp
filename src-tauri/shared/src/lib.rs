@@ -7,8 +7,8 @@ pub mod index;
 mod rd;
 mod serialized;
 pub mod site;
-#[cfg(test)]
-mod testkit;
+#[cfg(any(test, feature = "testkit"))]
+pub mod testkit;
 mod typetree;
 mod unityfs;
 
