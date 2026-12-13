@@ -1,0 +1,26 @@
+# New issues and pull requests go to the org board by themselves (RULE-0048, RULE-0016). The built-in auto-add of
+# Projects covers one repository on the free plan, so each repository has this workflow. BOARD_TOKEN is a fine-grained
+# token: organization Projects read and write; repository Issues and Pull requests read.
+name: board
+
+on:
+  issues:
+    types: [opened, reopened, transferred]
+  pull_request:
+    types: [opened, reopened]
+
+permissions: {}
+
+jobs:
+  add:
+    runs-on: ubuntu-latest
+    env:
+      BOARD_TOKEN: ${{ secrets.BOARD_TOKEN }}
+    steps:
+      - if: env.BOARD_TOKEN != ''
+        uses: actions/add-to-project@f2c1f1fa649a891be84948ea89b5dfba1526ef05 # v2.0.1
+        with:
+          project-url: https://github.com/orgs/mmk-project/projects/1
+          github-token: ${{ env.BOARD_TOKEN }}
+      - if: env.BOARD_TOKEN == ''
+        run: echo "::warning::BOARD_TOKEN is not set (or this run has no secrets), so this was not added to the board"
