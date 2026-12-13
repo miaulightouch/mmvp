@@ -33,12 +33,19 @@ jobs:
       MMVP_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: Check tag, release and configuration
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
           [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME != src-tauri/Cargo.toml version $version"; exit 1; }
           gh release view "$GITHUB_REF_NAME" > /dev/null || { echo "draft the release $GITHUB_REF_NAME with its notes first"; exit 1; }
+          # RULE-0018: a published release is never changed; only a draft takes its files.
+          [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true ] || { echo "release $GITHUB_REF_NAME is published already: a new build is a new version"; exit 1; }
+          # RULE-0019: only a commit on main is released.
+          git fetch --quiet origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$GITHUB_SHA is not on main"; exit 1; }
           [ -n "$MMVP_UPDATER_PUBKEY" ] || { echo "set repository variable TAURI_UPDATER_PUBKEY"; exit 1; }
           [ -n "$MMVP_SOURCE" ] || { echo "set repository variable MMVP_SOURCE"; exit 1; }
           echo "VERSION=$version" >> "$GITHUB_ENV"
@@ -66,5 +73,5 @@ jobs:
           cp src-tauri/target/release/mmvp.exe dist/
           npx tauri signer sign dist/mmvp.exe
           echo "{\"version\": \"$VERSION\"}" > dist/latest.json
-          gh release upload "$GITHUB_REF_NAME" dist/mmvp.exe dist/mmvp.exe.sig dist/latest.json --clobber
+          gh release upload "$GITHUB_REF_NAME" dist/mmvp.exe dist/mmvp.exe.sig dist/latest.json
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
