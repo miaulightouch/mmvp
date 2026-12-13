@@ -1,0 +1,33 @@
+# The merge gate: a pull request that is a draft, has the `hold` label or has a title that is not a conventional commit
+# must not merge. It is its own workflow, so a change of title, label or draft state runs this (seconds, on GitHub's
+# runner) and not the tests (ci.yml). It reads the pull request live, not from the event payload. Branch protection
+# requires `merge-gate` next to `ci-ok` (the tests' result).
+name: gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review, converted_to_draft]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  merge-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Draft, hold, title
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+          labels=$(jq -r '[.labels[].name] | join(",")' <<< "$pr")
+          fail=0
+          if [ "$(jq -r .draft <<< "$pr")" = true ]; then echo "::error::the pull request is a draft"; fail=1; fi
+          case ",$labels," in *,hold,*) echo "::error::the pull request has the hold label"; fail=1;; esac
+          title=$(jq -r .title <<< "$pr")
+          if ! grep -qE '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([A-Za-z0-9._/-]+\))?!?: .+' <<< "$title"; then
+            echo "::error::the title is not a conventional commit (type(scope)!: summary): $title"; fail=1
+          fi
+          exit $fail

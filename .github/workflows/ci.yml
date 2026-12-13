@@ -7,7 +7,8 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review, converted_to_draft]
+    # Only the events that change the code under test; a title, label or draft change runs gate.yml instead.
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
@@ -36,39 +37,12 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
-  # The required check (RULE-0011/0017).
+  # The tests' result: a required check (RULE-0011/0017). The merge gate (draft, hold, title) is gate.yml's `merge-gate`.
   ci-ok:
     needs: [check]
     if: always()
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
     steps:
       - run: |
           echo '${{ toJSON(needs) }}'
           [ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}" = false ]
-      # RULE-0011/0012/0017/0021: on a pull request, the merge gate. Read live (not from the event payload), so a re-run
-      # of this job sees the labels, draft state and title as they are now.
-      - name: Merge gate (pull requests)
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
-          labels=$(jq -r '[.labels[].name] | join(",")' <<< "$pr")
-          fail=0
-          if [ "$(jq -r .draft <<< "$pr")" = true ]; then echo "::error::the pull request is a draft"; fail=1; fi
-          case ",$labels," in *,hold,*) echo "::error::the pull request has the hold label"; fail=1;; esac
-          title=$(jq -r .title <<< "$pr")
-          if ! grep -qE '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([A-Za-z0-9._/-]+\))?!?: .+' <<< "$title"; then
-            echo "::error::the title is not a conventional commit (type(scope)!: summary): $title"; fail=1
-          fi
-          # When main's newest finished push run failed, only a pull request labeled fix-main may merge.
-          main=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed&per_page=1" --jq '.workflow_runs[0].conclusion // "none"')
-          if [ "$main" = failure ]; then
-            case ",$labels," in *,fix-main,*) echo "main is red; this pull request is labeled fix-main";; *) echo "::error::main is red; only a pull request labeled fix-main may merge"; fail=1;; esac
-          fi
-          exit $fail
