@@ -4,14 +4,14 @@ How a module of mmvp is rebuilt from a spec (ADR 0002 and ADR 0007 of mmk-core; 
 
 ## The oracle
 
-- The old implementation is tagged `oracle-v0` = commit `5d4a4d79ed78c683b9f940c007b0aeefbac52f42` (main when the rebuild began). The tag is the fixed baseline of every module (RULE-0014) and is never moved.
+- The old implementation is commit `5d4a4d79ed78c683b9f940c007b0aeefbac52f42` (main when the rebuild began). The tag `oracle-v0` is to name it; it could not be pushed from the cloud session (mmvp#27), so until the tag exists the commit hash is the baseline, as in mmk-core. The baseline is fixed (RULE-0014) and never moved.
 - mmvp does not go through `mmk.v1` (nothing in the repository refers to it), so a module's boundary is its own input and output: bytes in / bytes out, or files in / files out.
 
 ## A module's work
 
 1. **Spec**: `docs/spec/<module>.md`, written from the old code. Every rule is marked from-source or 「推論」 (RULE-0046).
 2. **New code**, written blind from the spec only.
-3. **`oracle_v0`**: the module's old code copied from the tag into a test-only module (`#[cfg(test)] mod oracle_v0;`), unchanged, with the tag and commit named in its header comment. The diff tests run the new and the old code on the same input and compare everything observable: results, bytes written, files left behind, and error messages in both languages.
+3. **`oracle_v0`**: the module's old code copied from the baseline commit into a test-only module (`#[cfg(test)] mod oracle_v0;`), unchanged, with the baseline commit named in its header comment. The diff tests run the new and the old code on the same input and compare everything observable: results, bytes written, files left behind, and error messages in both languages.
 4. **Diff tests**: fixed inputs (below) and proptest; a state-aware proptest state machine where the module keeps state. They run in `cargo test --workspace`, which `ci-ok` gates. The old tests that the new ones replace are deleted in the same pull request.
 5. **Mutation testing**: the `Mutants` workflow (Actions, run by hand, not a gate), once per module when its spec is complete: package, file (`src-tauri/shared/src/audio.rs`) and the `cargo test` arguments naming the module's tests (`--lib audio::`). Post the caught and missed numbers on the module's issue.
 
