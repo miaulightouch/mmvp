@@ -1,47 +1,49 @@
 # The org board keeps itself (RULE-0016). A card is a work item, which is an issue: a new issue is added (the built-in
-# auto-add of Projects covers one repository on the free plan). A pull request is not a card; an open, ready one moves
-# the issues it closes (not sub-issues: their parent counts) to In progress. BOARD_TOKEN is a fine-grained token:
-# organization Projects read and write; repository Issues and Pull requests read.
+# auto-add of Projects covers one repository on the free plan), and the `in-progress` label says a thread is working on
+# it: adding the label moves the card to In progress, removing it from an open issue moves it back to Backlog. A
+# sub-issue's card does not move: its parent counts. Closing is the project's own "item closed" workflow. BOARD_TOKEN
+# is a fine-grained token: organization Projects read and write; repository Issues and Pull requests read.
 name: board
 
 on:
   issues:
-    types: [opened, reopened, transferred]
-  pull_request:
-    types: [opened, reopened, edited, ready_for_review]
+    types: [opened, reopened, transferred, labeled, unlabeled]
 
 permissions: {}
 
 jobs:
   board:
+    if: "!endsWith(github.event.action, 'labeled') || github.event.label.name == 'in-progress'"
     runs-on: ubuntu-latest
     env:
       BOARD_TOKEN: ${{ secrets.BOARD_TOKEN }}
     steps:
       - if: env.BOARD_TOKEN == ''
-        run: echo "::warning::BOARD_TOKEN is not set (or this run has no secrets), so the board was not updated"
-      - if: env.BOARD_TOKEN != '' && github.event_name == 'issues'
-        uses: actions/add-to-project@f2c1f1fa649a891be84948ea89b5dfba1526ef05 # v2.0.1
-        with:
-          project-url: https://github.com/orgs/mmk-project/projects/1
-          github-token: ${{ env.BOARD_TOKEN }}
-      - name: Move the issues this pull request closes
-        if: env.BOARD_TOKEN != '' && github.event_name == 'pull_request'
+        run: echo "::warning::BOARD_TOKEN is not set, so the board was not updated"
+      - name: Add the issue and set its column
+        if: env.BOARD_TOKEN != ''
         env:
           GH_TOKEN: ${{ env.BOARD_TOKEN }}
-          PR_ID: ${{ github.event.pull_request.node_id }}
+          ISSUE_ID: ${{ github.event.issue.node_id }}
+          ACTION: ${{ github.event.action }}
           PROJECT: PVT_kwDOFfcQLM4Bvq2i
           FIELD: PVTSSF_lADOFfcQLM4Bvq2izhtqMoE
+          BACKLOG: 3d2cf652
           IN_PROGRESS: "255417fd"
         run: |
-          cards=$(gh api graphql -f id="$PR_ID" -f query='query($id:ID!){node(id:$id){... on PullRequest{
-            state isDraft labels(first:50){nodes{name}}
-            closingIssuesReferences(first:20){nodes{state parent{id} projectItems(first:10){nodes{id project{id}}}}}}}}' |
-            jq -r --arg p "$PROJECT" '.data.node
-              | select(.state == "OPEN" and (.isDraft | not) and ([.labels.nodes[].name] | index("hold") == null))
-              | .closingIssuesReferences.nodes[] | select(.state == "OPEN" and .parent == null)
-              | .projectItems.nodes[] | select(.project.id == $p) | .id')
-          for card in $cards; do
-            gh api graphql -f p="$PROJECT" -f f="$FIELD" -f i="$card" -f o="$IN_PROGRESS" -f query='mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){
-              updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{singleSelectOptionId:$o}}){projectV2Item{id}}}' > /dev/null
-          done
+          # Adding an item that is already on the board gives back the same item.
+          card=$(gh api graphql -f p="$PROJECT" -f c="$ISSUE_ID" -f query='mutation($p:ID!,$c:ID!){
+            addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}' --jq .data.addProjectV2ItemById.item.id)
+          # The project's "item added" workflow sets Backlog shortly after a card is added: let it go first.
+          sleep 15
+          # The issue as it is now, not as it was in the event: runs of several events can finish in any order.
+          issue=$(gh api graphql -f id="$ISSUE_ID" -f query='query($id:ID!){node(id:$id){... on Issue{
+            state parent{id} labels(first:50){nodes{name}}}}}' --jq .data.node)
+          to=$(jq -r --arg action "$ACTION" --arg on "$IN_PROGRESS" --arg off "$BACKLOG" '
+            if .state != "OPEN" or .parent != null then ""
+            elif ([.labels.nodes[].name] | index("in-progress")) != null then $on
+            elif $action == "unlabeled" then $off
+            else "" end' <<< "$issue")
+          [ -n "$to" ] || exit 0
+          gh api graphql -f p="$PROJECT" -f f="$FIELD" -f i="$card" -f o="$to" -f query='mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){
+            updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{singleSelectOptionId:$o}}){projectV2Item{id}}}' > /dev/null
