@@ -45,7 +45,10 @@ jobs:
         # purpose (they are cargo test's arguments).
         run: |
           # exit 2 = some mutants were missed, 3 = some timed out: a report (below), not a failed run; 1 and 4 (usage, a baseline that fails) fail it
-          cargo mutants --package "$PACKAGE" --file "${FILE#src-tauri/}" --timeout 240 --jobs 2 --output "$RUNNER_TEMP/mutants" -- $TESTS || { code=$?; [ $code -eq 2 ] || [ $code -eq 3 ]; }
+          # The crate `mmvp` embeds the front end (`../src`, outside the workspace directory), which cargo-mutants' copy of src-tauri
+          # does not have: it builds in place (one job at a time; this checkout is the runner's own).
+          if [ "$PACKAGE" = mmvp ]; then mode="--in-place"; else mode="--jobs 2"; fi
+          cargo mutants --package "$PACKAGE" --file "${FILE#src-tauri/}" --timeout 240 $mode --output "$RUNNER_TEMP/mutants" -- $TESTS || { code=$?; [ $code -eq 2 ] || [ $code -eq 3 ]; }
       - name: Missed mutants
         if: always()
         run: |

@@ -13,7 +13,7 @@ How a module of mmvp is rebuilt from a spec (ADR 0002 and ADR 0007 of mmk-core; 
 2. **New code**, written blind from the spec only.
 3. **`oracle_v0`**: the module's old code copied from the baseline commit into a test-only module (`#[cfg(test)] mod oracle_v0;`), unchanged, with the baseline commit named in its header comment. The diff tests run the new and the old code on the same input and compare everything observable: results, bytes written, files left behind, and error messages in both languages.
 4. **Diff tests**: fixed inputs (below) and proptest; a state-aware proptest state machine where the module keeps state. They run in `cargo test --workspace`, which `ci-ok` gates. The old tests that the new ones replace are deleted in the same pull request.
-5. **Mutation testing**: the `Mutants` workflow (Actions, run by hand, not a gate), once per module when its spec is complete: package, file (`src-tauri/shared/src/audio.rs`) and the `cargo test` arguments naming the module's tests (`--lib audio::`). Post the caught and missed numbers on the module's issue.
+5. **Mutation testing**: the `Mutants` workflow (Actions, run by hand, not a gate), once per module when its spec is complete: package, file (`src-tauri/shared/src/audio.rs`) and the `cargo test` arguments naming the module's tests (`--lib audio::`). Post the caught and missed numbers on the module's issue. For the crate `mmvp` the workflow mutates in place (the crate embeds the front end from outside `src-tauri`, which cargo-mutants' copy lacks), so it runs one mutant at a time.
 
 ## Inputs
 
