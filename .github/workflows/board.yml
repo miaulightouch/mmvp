@@ -1,26 +1,60 @@
-# New issues and pull requests go to the org board by themselves (RULE-0048, RULE-0016). The built-in auto-add of
-# Projects covers one repository on the free plan, so each repository has this workflow. BOARD_TOKEN is a fine-grained
-# token: organization Projects read and write; repository Issues and Pull requests read.
+# The org board keeps itself (RULE-0016). A new issue or pull request is added (the built-in auto-add of Projects covers
+# one repository on the free plan). A pull request's card follows the pull request, and an open, ready one moves the
+# issues it closes to In progress. BOARD_TOKEN is a fine-grained token: organization Projects read and write;
+# repository Issues and Pull requests read.
 name: board
 
 on:
   issues:
     types: [opened, reopened, transferred]
   pull_request:
-    types: [opened, reopened]
+    types: [opened, reopened, edited, ready_for_review, converted_to_draft, labeled, unlabeled, closed]
 
 permissions: {}
 
+concurrency:
+  group: board-${{ github.event.pull_request.number || github.event.issue.number }}
+
 jobs:
-  add:
+  board:
     runs-on: ubuntu-latest
     env:
       BOARD_TOKEN: ${{ secrets.BOARD_TOKEN }}
     steps:
+      - if: env.BOARD_TOKEN == ''
+        run: echo "::warning::BOARD_TOKEN is not set (or this run has no secrets), so the board was not updated"
       - if: env.BOARD_TOKEN != ''
         uses: actions/add-to-project@f2c1f1fa649a891be84948ea89b5dfba1526ef05 # v2.0.1
         with:
           project-url: https://github.com/orgs/mmk-project/projects/1
           github-token: ${{ env.BOARD_TOKEN }}
-      - if: env.BOARD_TOKEN == ''
-        run: echo "::warning::BOARD_TOKEN is not set (or this run has no secrets), so this was not added to the board"
+      - name: Move the cards of a pull request
+        if: env.BOARD_TOKEN != '' && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ env.BOARD_TOKEN }}
+          PR_ID: ${{ github.event.pull_request.node_id }}
+          PROJECT: PVT_kwDOFfcQLM4Bvq2i
+          FIELD: PVTSSF_lADOFfcQLM4Bvq2izhtqMoE
+          BACKLOG: 3d2cf652
+          IN_PROGRESS: "255417fd"
+          DONE: a3311b54
+        run: |
+          # The project's "item added" workflow sets Backlog shortly after a card is added: let it go first.
+          case "${{ github.event.action }}" in opened|reopened) sleep 15;; esac
+          pr=$(gh api graphql -f id="$PR_ID" -f query='query($id:ID!){node(id:$id){... on PullRequest{
+            state isDraft labels(first:50){nodes{name}} projectItems(first:10){nodes{id project{id}}}
+            closingIssuesReferences(first:20){nodes{state projectItems(first:10){nodes{id project{id}}}}}}}}')
+          cards() { jq -r --arg p "$PROJECT" ".data.node$1 | select(.project.id == \$p) | .id" <<< "$pr"; }
+          move() {
+            gh api graphql -f p="$PROJECT" -f f="$FIELD" -f i="$1" -f o="$2" -f query='mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){
+              updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{singleSelectOptionId:$o}}){projectV2Item{id}}}' > /dev/null
+          }
+          state=$(jq -r .data.node.state <<< "$pr")
+          parked=$(jq -r '.data.node | .isDraft or ([.labels.nodes[].name] | index("hold") != null)' <<< "$pr")
+          if [ "$state" != OPEN ]; then to=$DONE; elif [ "$parked" = true ]; then to=$BACKLOG; else to=$IN_PROGRESS; fi
+          for card in $(cards '.projectItems.nodes[]'); do move "$card" "$to"; done
+          if [ "$to" = "$IN_PROGRESS" ]; then
+            for card in $(cards '.closingIssuesReferences.nodes[] | select(.state == "OPEN") | .projectItems.nodes[]'); do
+              move "$card" "$IN_PROGRESS"
+            done
+          fi
